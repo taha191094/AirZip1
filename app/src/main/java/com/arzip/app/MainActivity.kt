@@ -230,15 +230,9 @@ class MainActivity : AppCompatActivity() {
         contentRoot.addView(statusCard, cardParams())
 
         contentRoot.addView(bodyText("آرزیپ نسخه ۱.۰  •  فقط ZIP  •  بدون تبلیغات و بدون مجوز اینترنت"))
-        ViewCompat.setOnApplyWindowInsetsListener(screen) { view, windowInsets ->
-            val systemBars = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
-            windowInsets
-        }
+        
         setContentView(screen)
-        ViewCompat.requestApplyInsets(screen)
+        
         renderSelectedSources()
     }
 
