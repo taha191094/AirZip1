@@ -1,0 +1,15 @@
+<resources>
+    <style name="Theme.ArZip" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#75E0C1</item>
+        <item name="colorOnPrimary">#06231D</item>
+        <item name="colorSecondary">#A9B8FF</item>
+        <item name="colorSurface">#151E2B</item>
+        <item name="android:colorAccent">#75E0C1</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#0B1220</item>
+        <item name="android:navigationBarColor">#0B1220</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#0B1220</item>
+    </style>
+</resources>
