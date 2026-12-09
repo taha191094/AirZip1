@@ -3,13 +3,15 @@
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_app"
-        android:label="آرزیپ | فشرده‌ساز فایل"
+        android:label="آرزیپ | مدیریت فایل‌های فشرده"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
         android:theme="@style/Theme.ArZip">
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboardHidden|orientation|screenSize"
-            android:exported="true">
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

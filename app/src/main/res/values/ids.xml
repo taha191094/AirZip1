@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="add_files_button" type="id" />
+    <item name="add_folder_button" type="id" />
+    <item name="selected_summary" type="id" />
+    <item name="archive_name_input" type="id" />
+    <item name="compression_spinner" type="id" />
+    <item name="create_zip_button" type="id" />
+    <item name="extract_zip_button" type="id" />
+    <item name="share_zip_button" type="id" />
+    <item name="status_message" type="id" />
+    <item name="operation_progress" type="id" />
+</resources>
