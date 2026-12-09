@@ -99,10 +99,10 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         cleanupStaleTemporaryFiles()
         archiveEngine = ArchiveEngine(applicationContext)
-        window.statusBarColor = Color.rgb(11, 18, 32)
-        window.navigationBarColor = Color.rgb(11, 18, 32)
+        
+        
         window.decorView.layoutDirection = View.LAYOUT_DIRECTION_RTL
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        
         buildInterface()
     }
 
