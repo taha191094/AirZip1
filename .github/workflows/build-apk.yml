@@ -9,9 +9,9 @@ permissions:
 
 jobs:
   build:
-    name: Test and build APK
+    name: Test, launch and build APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -45,6 +45,15 @@ jobs:
 
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
+
+      - name: Launch the app on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: gradle --no-daemon connectedDebugAndroidTest
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
