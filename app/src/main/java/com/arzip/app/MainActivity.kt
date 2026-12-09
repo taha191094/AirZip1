@@ -132,7 +132,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
-        scroll.addView(contentRoot, ScrollView.LayoutParams(-1, -2))
+        scroll.addView(contentRoot, ViewGroup.LayoutParams(-1, -2))
         screen.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val hero = TextView(this).apply {
