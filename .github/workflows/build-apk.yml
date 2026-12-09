@@ -10,7 +10,7 @@ permissions:
 jobs:
   build:
     name: Test, launch and build APK
-    runs-on: ubuntu-24.04
+    runs-on: macos-15-intel
     timeout-minutes: 50
     steps:
       - name: Checkout source
@@ -48,14 +48,11 @@ jobs:
 
       - name: Launch the app and run Android instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           disable-animations: true
-          disable-linux-hw-accel: true
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: gradle --no-daemon connectedDebugAndroidTest
