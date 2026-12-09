@@ -304,10 +304,12 @@ class MainActivity : AppCompatActivity() {
             boxBackgroundColor = COLOR_FIELD
             boxStrokeColor = COLOR_STROKE
             setHintTextColor(ColorStateList.valueOf(COLOR_MUTED))
-            boxCornerRadiusTopStart = dp(14).toFloat()
-            boxCornerRadiusTopEnd = dp(14).toFloat()
-            boxCornerRadiusBottomStart = dp(14).toFloat()
-            boxCornerRadiusBottomEnd = dp(14).toFloat()
+            setBoxCornerRadii(
+                dp(14).toFloat(),
+                dp(14).toFloat(),
+                dp(14).toFloat(),
+                dp(14).toFloat()
+            )
         }
         archiveNameInput = TextInputEditText(this).apply {
             id = R.id.archive_name_input
