@@ -13,6 +13,7 @@ This checklist is the release contract for the Android application. A green APK 
 - [ ] Shared-file intents are parsed without duplicate URIs.
 - [ ] Audio-only media is transcoded to a playable M4A on the emulator.
 - [ ] Archive path traversal and output-name collision tests pass.
+- [ ] Image target-size mode meets its byte budget when feasible and reports when the target cannot be reached.
 
 ## Device acceptance
 
