@@ -1,10 +1,11 @@
-name: ArZip clean rebuild
+name: ArZip Pro 3.0
 
 on:
   push:
     branches:
       - main
       - "rewrite/**"
+      - "feature/**"
   pull_request:
     branches:
       - main
@@ -17,7 +18,7 @@ jobs:
   verify-and-build:
     name: Unit tests, lint and APK build
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -36,12 +37,12 @@ jobs:
           gradle-version: "8.13"
       - name: Run unit tests, lint and compile instrumentation tests
         run: gradle --no-daemon --stacktrace clean testDebugUnitTest lintDebug assembleDebugAndroidTest
-      - name: Build debug APK
+      - name: Build installable APK
         run: gradle --no-daemon --stacktrace assembleDebug
-      - name: Upload installable APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ArZip-2.0.0-debug
+          name: ArZip-Pro-3.0.0-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
@@ -49,7 +50,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ArZip-test-reports
+          name: ArZip-Pro-test-reports
           path: |
             app/build/reports/tests/
             app/build/reports/lint-results-debug.html
@@ -61,7 +62,7 @@ jobs:
     name: Install and launch on Android emulator
     needs: verify-and-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - name: Checkout source
         uses: actions/checkout@v4

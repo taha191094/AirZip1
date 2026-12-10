@@ -1,14 +1,14 @@
 package com.arzip.app.archive
 
 /**
- * Validates names that come from a ZIP archive before they are written to storage.
- * ZIP paths are untrusted even when Android's Storage Access Framework is used.
+ * Validates untrusted paths stored inside archives before they reach a document provider.
  */
 internal object ArchivePathPolicy {
     fun safeEntryPath(rawName: String): String? {
         if (rawName.isBlank() || rawName.any { it.code < 32 || it.code == 127 }) return null
         val normalized = rawName.replace('\\', '/')
         if (normalized.startsWith('/') || WINDOWS_ABSOLUTE_PATH.containsMatchIn(normalized)) return null
+        if (normalized.startsWith("//")) return null
         val segments = normalized.split('/')
         if (segments.any { it == ".." }) return null
         val safeSegments = segments.filter { it.isNotEmpty() && it != "." }.map { it.trim() }
