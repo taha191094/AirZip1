@@ -520,6 +520,7 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) {
             if (requestCode == REQ_IMAGE_DESTINATION) pendingImageUris = emptyList()
+            if (requestCode == REQ_PDF_DESTINATION) pendingPdfUris = emptyList()
             showStatus("انتخاب لغو شد؛ فهرست فعلی حفظ شد.", false)
             return
         }

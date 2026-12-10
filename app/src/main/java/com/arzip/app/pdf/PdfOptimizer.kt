@@ -3,6 +3,7 @@ package com.arzip.app.pdf
 import android.content.Context
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -58,10 +59,9 @@ object PdfOptimizer {
             }
 
             PDFBoxResourceLoader.init(context.applicationContext)
-            val pageCount: Int
-            PDDocument.load(source, MemoryUsageSetting.setupTempFileOnly()).use { document ->
-                pageCount = document.numberOfPages
-                if (pageCount <= 0 || pageCount > MAX_PAGES) {
+            val pageCount = PDDocument.load(source, MemoryUsageSetting.setupTempFileOnly()).use { document ->
+                val pages = document.numberOfPages
+                if (pages <= 0 || pages > MAX_PAGES) {
                     throw IOException("تعداد صفحه‌های PDF خارج از محدودهٔ مجاز است.")
                 }
                 if (removeMetadata) {
@@ -73,13 +73,14 @@ object PdfOptimizer {
                     info.setKeywords("")
                     info.setCreator("")
                     info.setProducer("ArZip Studio")
-                    info.setCreationDate(null)
-                    info.setModificationDate(null)
+                    info.cosObject.removeItem(COSName.CREATION_DATE)
+                    info.cosObject.removeItem(COSName.MOD_DATE)
                 }
                 if (Thread.currentThread().isInterrupted) {
                     throw InterruptedIOException("عملیات توسط کاربر لغو شد.")
                 }
                 document.save(rewritten)
+                pages
             }
 
             if (Thread.currentThread().isInterrupted) {
