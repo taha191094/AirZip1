@@ -6,6 +6,7 @@ on:
       - main
       - "rewrite/**"
       - "feature/**"
+      - "release/**"
   pull_request:
     branches:
       - main
@@ -48,7 +49,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ArZip-Studio-4.1.0-debug
+          name: ArZip-Studio-4.2.0-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
