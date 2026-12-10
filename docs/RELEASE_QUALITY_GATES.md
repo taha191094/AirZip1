@@ -14,6 +14,7 @@ This checklist is the release contract for the Android application. A green APK 
 - [ ] Audio-only media is transcoded to a playable M4A on the emulator.
 - [ ] Archive path traversal and output-name collision tests pass.
 - [ ] Image target-size mode meets its byte budget when feasible and reports when the target cannot be reached.
+- [ ] Media target-size planning respects minimum codec bitrates and reports actual output size against the requested estimate.
 
 ## Device acceptance
 
