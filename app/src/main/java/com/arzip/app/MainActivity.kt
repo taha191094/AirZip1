@@ -584,10 +584,17 @@ class MainActivity : Activity() {
         }
 
     private fun keepReadPermissions(data: Intent) {
-        val flags = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val hasReadGrant = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
+        if (!hasReadGrant) return
         selectedUris(data).forEach { uri ->
-            try { contentResolver.takePersistableUriPermission(uri, flags) }
-            catch (_: Exception) { /* A temporary SAF grant may still be active. */ }
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+                // A temporary SAF grant may still be active.
+            }
         }
     }
 
