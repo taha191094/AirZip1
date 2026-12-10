@@ -182,7 +182,9 @@ object ImageOptimizer {
     ): TargetEncoding {
         var current = source
         try {
-            for (attempt in 0 until 8) {
+            var attempt = 0
+            while (attempt < 8) {
+                attempt++
                 checkCancelled()
                 val candidate = if (options.format == ImageOutputFormat.PNG) {
                     encodeBounded(current, options.format, 100, targetBytes)?.let {
@@ -195,7 +197,7 @@ object ImageOptimizer {
 
                 val longestEdge = max(current.width, current.height)
                 if (longestEdge <= 128) break
-                val scaleFactor = min(0.85, 128.0 / longestEdge.toDouble())
+                val scaleFactor = max(0.85, 128.0 / longestEdge.toDouble())
                 val nextWidth = max(1, (current.width * scaleFactor).roundToInt())
                 val nextHeight = max(1, (current.height * scaleFactor).roundToInt())
                 if (nextWidth >= current.width && nextHeight >= current.height) break
