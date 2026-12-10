@@ -637,7 +637,8 @@ class MainActivity : Activity() {
             } else ""
             val targetNotice = when {
                 plan.targetSizeBytes == null -> ""
-                plan.targetSizeFeasible == false -> "؛ حجم هدف ممکن است با توجه به مدت یا حداقل نرخ بیت قابل دستیابی نباشد"
+                plan.targetTotalBitrateBps == null -> "؛ مدت فایل برای برآورد حجم هدف در دسترس نیست"
+                plan.targetSizeFeasible == false -> "؛ حجم هدف از حداقل نرخ بیت امن کمتر است"
                 else -> "؛ نرخ بیت بر اساس حجم هدف تخمین زده شد"
             }
             showStatus("پردازش رسانه آغاز شد$estimated$targetNotice.", false)
@@ -733,7 +734,8 @@ class MainActivity : Activity() {
                     val targetReport = plan.targetSizeBytes?.let { target ->
                         when {
                             copiedBytes <= target -> "؛ حجم هدف رعایت شد"
-                            plan.targetSizeFeasible == false -> "؛ حجم هدف با حداقل نرخ بیت امن قابل دستیابی نبود"
+                            plan.targetTotalBitrateBps == null -> "؛ مدت فایل برای برآورد حجم هدف در دسترس نبود"
+                            plan.targetSizeFeasible == false -> "؛ حجم هدف از حداقل نرخ بیت امن کمتر بود"
                             else -> "؛ خروجی از حجم هدف تقریبی ${humanSize(target)} بیشتر شد"
                         }
                     } ?: ""
