@@ -42,6 +42,43 @@ class ImageOptimizerInstrumentedTest {
     }
 
     @Test
+    fun targetSizeModeProducesDecodableImageWithinRequestedBudgetWhenPossible() {
+        val width = 768
+        val height = 512
+        val random = java.util.Random(42L)
+        val pixels = IntArray(width * height) {
+            Color.rgb(random.nextInt(256), random.nextInt(256), random.nextInt(256))
+        }
+        val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, width, 0, 0, width, height)
+        }
+        val input = ByteArrayOutputStream().also {
+            source.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        source.recycle()
+
+        val targetBytes = 96L * 1024L
+        val output = ByteArrayOutputStream()
+        val result = ImageOptimizer.optimize(
+            openInput = { ByteArrayInputStream(input) },
+            output = output,
+            options = ImageOptions(
+                maxDimension = 1024,
+                quality = 90,
+                format = ImageOutputFormat.JPEG,
+                targetSizeBytes = targetBytes
+            )
+        )
+        val encoded = output.toByteArray()
+        val decoded = BitmapFactory.decodeByteArray(encoded, 0, encoded.size)
+
+        assertTrue("The requested target size should be met for this test image.", result.targetSizeAchieved == true)
+        assertTrue("The output must not exceed the requested byte budget.", result.outputBytes <= targetBytes)
+        assertNotNull(decoded)
+        decoded.recycle()
+    }
+
+    @Test
     fun jpegOutputFlattensTransparentPixelsOnWhiteBackground() {
         val source = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.TRANSPARENT)

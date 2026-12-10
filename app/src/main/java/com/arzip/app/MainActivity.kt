@@ -17,12 +17,14 @@ import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.Gravity
+import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -95,6 +97,7 @@ class MainActivity : Activity() {
     private lateinit var imageOptimizeButton: Button
     private lateinit var imageSummary: TextView
     private lateinit var imageQualitySpinner: Spinner
+    private lateinit var imageTargetSizeInput: EditText
     private lateinit var imageSizeSpinner: Spinner
     private lateinit var imageFormatSpinner: Spinner
     private lateinit var pdfPickButton: Button
@@ -188,8 +191,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
         }
-        brand.addView(makeText("آرزیپ پرو", 25f, WHITE, true))
-        brand.addView(makeText("مدیریت حرفه‌ای فایل‌های فشرده", 12f, MUTED, false))
+        brand.addView(makeText("آرزیپ استودیو", 25f, WHITE, true))
+        brand.addView(makeText("فشرده‌سازی و بهینه‌سازی فایل‌ها", 12f, MUTED, false))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(header, marginBottom(dp(16)))
 
@@ -209,7 +212,7 @@ class MainActivity : Activity() {
         val imagePanel = panel()
         imagePanel.addView(makeText("بهینه‌سازی هوشمند تصاویر", 18f, WHITE, true))
         imagePanel.addView(makeText(
-            "کاهش حجم واقعی عکس با تغییر اندازه و بازفشرده‌سازی؛ خروجی در پوشه‌ای که خودت انتخاب می‌کنی ذخیره می‌شود.",
+            "کاهش حجم واقعی عکس با تغییر اندازه و بازفشرده‌سازی؛ می‌توانی سقف حجم هر تصویر را هم تعیین کنی.",
             12f, MUTED, false
         ), marginTop(dp(7)))
         imagePickButton = button(View.generateViewId(), "انتخاب چند تصویر", ACCENT, BG) { pickImageFiles() }
@@ -222,6 +225,18 @@ class MainActivity : Activity() {
             setSelection(2)
         }
         imagePanel.addView(imageQualitySpinner, marginTop(dp(3)))
+        imagePanel.addView(makeText("حداکثر حجم هر تصویر (KB، اختیاری)", 12f, MUTED, true), marginTop(dp(10)))
+        imageTargetSizeInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+            textSize = 14f
+            setTextColor(WHITE)
+            setHintTextColor(MUTED)
+            hint = "مثلاً ۲۰۰؛ خالی = بدون محدودیت"
+            background = rounded(SECONDARY, dp(12).toFloat(), STROKE)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        imagePanel.addView(imageTargetSizeInput, marginTop(dp(4)))
         imagePanel.addView(makeText("حداکثر ضلع تصویر", 12f, MUTED, true), marginTop(dp(8)))
         imageSizeSpinner = Spinner(this).apply {
             adapter = adapter(listOf("۱۲۸۰ پیکسل · مناسب وب", "۱۹۲۰ پیکسل · Full HD", "۲۵۶۰ پیکسل · کیفیت بالا", "۳۸۴۰ پیکسل · 4K"))
@@ -1050,10 +1065,26 @@ class MainActivity : Activity() {
         SharedUriExtractor.extract(data)
 
     private fun optimizeImagesTo(images: List<Uri>, destination: Uri) {
+        val targetText = imageTargetSizeInput.text.toString().trim()
+        val normalizedTargetText = targetText.map { digit ->
+            when (digit) {
+                in '۰'..'۹' -> ('0'.code + digit.code - '۰'.code).toChar()
+                in '٠'..'٩' -> ('0'.code + digit.code - '٠'.code).toChar()
+                else -> digit
+            }
+        }.joinToString("")
+        val targetKilobytes = if (normalizedTargetText.isBlank()) {
+            null
+        } else {
+            normalizedTargetText.toLongOrNull()?.takeIf { it in 5L..20_480L }
+                ?: return showStatus("حجم هدف باید عددی بین ۵ تا ۲۰٬۴۸۰ کیلوبایت باشد.", true)
+        }
+        val targetBytes = targetKilobytes?.times(1024L)
         val options = ImageOptions(
             maxDimension = imageMaxDimension,
             quality = imageQuality,
-            format = imageOutputFormat
+            format = imageOutputFormat,
+            targetSizeBytes = targetBytes
         )
         runTask("در حال بهینه‌سازی تصاویر...") { callback ->
             val root = DocumentFile.fromTreeUri(this, destination)
@@ -1062,6 +1093,7 @@ class MainActivity : Activity() {
             var failed = 0
             var inputBytes = 0L
             var outputBytes = 0L
+            var targetMisses = 0
             val failureNames = mutableListOf<String>()
             images.forEachIndexed { index, uri ->
                 if (Thread.currentThread().isInterrupted) {
@@ -1092,6 +1124,7 @@ class MainActivity : Activity() {
                     completed++
                     displaySize(uri)?.takeIf { it > 0L }?.let { inputBytes += it }
                     outputBytes += result.outputBytes
+                    if (targetBytes != null && result.targetSizeAchieved != true) targetMisses++
                 } catch (error: Exception) {
                     if (error is java.io.InterruptedIOException || Thread.currentThread().isInterrupted) throw error
                     outputFile?.delete()
@@ -1111,10 +1144,17 @@ class MainActivity : Activity() {
             } else {
                 "؛ اندازه فایل‌های ورودی از ارائه‌دهنده قابل‌خواندن نبود"
             }
+            val targetReport = targetBytes?.let {
+                if (targetMisses == 0) {
+                    "؛ سقف حجم " + humanSize(it) + " برای تصاویر پردازش‌شده رعایت شد"
+                } else {
+                    "؛ سقف حجم " + humanSize(it) + " برای $targetMisses تصویر حاصل نشد"
+                }
+            } ?: ""
             val failures = if (failed > 0) {
                 "؛ ناموفق: $failed" + if (failureNames.isNotEmpty()) " (" + failureNames.joinToString("، ") + ")" else ""
             } else ""
-            "تصاویر آماده شدند: $completed از ${images.size}" + sizeReport + failures +
+            "تصاویر آماده شدند: $completed از ${images.size}" + sizeReport + targetReport + failures +
                 "؛ فایل‌های اصلی تغییر نکردند."
         }
     }
@@ -1275,6 +1315,7 @@ class MainActivity : Activity() {
         mediaQualitySpinner.isEnabled = !value
         mediaResolutionSpinner.isEnabled = !value && mediaInfo?.hasVideo == true
         imageQualitySpinner.isEnabled = !value
+        imageTargetSizeInput.isEnabled = !value
         imageSizeSpinner.isEnabled = !value
         imageFormatSpinner.isEnabled = !value
         pdfPickButton.isEnabled = !value
@@ -1448,7 +1489,11 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         uiDestroyed = true
-        if (isFinishing) worker.shutdownNow()
+        // Every Activity instance owns this executor. Configuration changes also
+        // destroy the old instance, so always stop its worker to avoid leaking it.
+        activeTask?.cancel(true)
+        activeTask = null
+        worker.shutdownNow()
         mediaOperationToken++
         stopMediaProgress()
         try { activeTransformer?.cancel() } catch (_: Exception) { }
