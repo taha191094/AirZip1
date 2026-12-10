@@ -9,8 +9,8 @@ android {
         applicationId = "com.arzip.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 7
-        versionName = "4.0.2"
+        versionCode = 8
+        versionName = "4.0.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
@@ -38,7 +38,7 @@ android {
     }
 }
 dependencies {
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.documentfile:documentfile:1.1.0")
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("org.tukaani:xz:1.12")
