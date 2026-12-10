@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: arzip-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify-and-build:
     name: Unit tests, lint and APK build
