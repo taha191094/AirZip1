@@ -212,7 +212,7 @@ class MainActivity : Activity() {
         val imagePanel = panel()
         imagePanel.addView(makeText("بهینه‌سازی هوشمند تصاویر", 18f, WHITE, true))
         imagePanel.addView(makeText(
-            "کاهش حجم واقعی عکس با تغییر اندازه و بازفشرده‌سازی؛ خروجی در پوشه‌ای که خودت انتخاب می‌کنی ذخیره می‌شود.",
+            "کاهش حجم واقعی عکس با تغییر اندازه و بازفشرده‌سازی؛ می‌توانی سقف حجم هر تصویر را هم تعیین کنی.",
             12f, MUTED, false
         ), marginTop(dp(7)))
         imagePickButton = button(View.generateViewId(), "انتخاب چند تصویر", ACCENT, BG) { pickImageFiles() }
@@ -232,7 +232,7 @@ class MainActivity : Activity() {
             textSize = 14f
             setTextColor(WHITE)
             setHintTextColor(MUTED)
-            hint = "مثلاً 200؛ خالی = بدون محدودیت"
+            hint = "مثلاً ۲۰۰؛ خالی = بدون محدودیت"
             background = rounded(SECONDARY, dp(12).toFloat(), STROKE)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
