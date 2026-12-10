@@ -193,8 +193,11 @@ object ImageOptimizer {
                 }
                 if (candidate != null) return candidate
 
-                val nextWidth = (current.width * 0.85f).roundToInt().coerceAtLeast(160)
-                val nextHeight = (current.height * 0.85f).roundToInt().coerceAtLeast(160)
+                val longestEdge = max(current.width, current.height)
+                if (longestEdge <= 128) break
+                val scaleFactor = min(0.85, 128.0 / longestEdge.toDouble())
+                val nextWidth = max(1, (current.width * scaleFactor).roundToInt())
+                val nextHeight = max(1, (current.height * scaleFactor).roundToInt())
                 if (nextWidth >= current.width && nextHeight >= current.height) break
                 val scaled = current.scale(nextWidth, nextHeight, filter = true)
                 if (current !== source) current.recycle()
