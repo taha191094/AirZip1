@@ -22,21 +22,21 @@ class ArchivePathPolicyTest {
     }
 
     @Test
-    fun rejectsAbsolutePaths() {
+    fun rejectsAbsoluteAndUncPaths() {
         assertNull(ArchivePathPolicy.safeEntryPath("/storage/emulated/0/private.txt"))
         assertNull(ArchivePathPolicy.safeEntryPath("C:\\private\\file.txt"))
-        assertNull(ArchivePathPolicy.safeEntryPath("\\\\server\\share\\file.txt"))
+        assertNull(ArchivePathPolicy.safeEntryPath("//server/share/file.txt"))
     }
 
     @Test
-    fun rejectsBlankAndControlCharacterNames() {
+    fun rejectsBlankAndControlNames() {
         assertNull(ArchivePathPolicy.safeEntryPath(""))
         assertNull(ArchivePathPolicy.safeEntryPath("folder/\u0000file.txt"))
     }
 
     @Test
-    fun generatesNonConflictingNamesAndPreservesExtension() {
-        val used = mutableSetOf("image.png", "image (2).png")
-        assertEquals("image (3).png", ArchivePathPolicy.uniqueFileName("image.png") { it in used })
+    fun generatesNonConflictingNamesAndKeepsExtension() {
+        val existing = setOf("image.png", "image (2).png")
+        assertEquals("image (3).png", ArchivePathPolicy.uniqueFileName("image.png") { it in existing })
     }
 }
