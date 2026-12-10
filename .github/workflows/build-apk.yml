@@ -1,4 +1,4 @@
-name: ArZip Android CI
+name: ArZip clean rebuild
 
 on:
   push:
@@ -15,52 +15,68 @@ permissions:
 
 jobs:
   verify-and-build:
-    name: Verify, install-launch and build APK
+    name: Unit tests, lint and APK build
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-
+    timeout-minutes: 35
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
-
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Install Android SDK
-        shell: bash
-        run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            echo "sdkmanager was not found at $SDKMANAGER"
-            exit 1
-          fi
-          set +o pipefail
-          yes | "$SDKMANAGER" --licenses >/dev/null
-          set -o pipefail
-          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
-
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
-
       - name: Run unit tests, lint and compile instrumentation tests
-        run: gradle --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebugAndroidTest
-
-      - name: Build installable debug APK
+        run: gradle --no-daemon --stacktrace clean testDebugUnitTest lintDebug assembleDebugAndroidTest
+      - name: Build debug APK
         run: gradle --no-daemon --stacktrace assembleDebug
-
-      - name: Upload APK
+      - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: ArZip-Pro-debug-apk
+          name: ArZip-2.0.0-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArZip-test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-debug.html
+            app/build/outputs/androidTest-results/
+          if-no-files-found: ignore
+          retention-days: 14
 
+  emulator-smoke:
+    name: Install and launch on Android emulator
+    needs: verify-and-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.13"
       - name: Boot emulator and run launch test
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -70,4 +86,5 @@ jobs:
           profile: pixel_2
           emulator-boot-timeout: 900
           disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -memory 2048 -partition-size 2048
           script: gradle --no-daemon --stacktrace connectedDebugAndroidTest

@@ -1,877 +1,535 @@
 package com.arzip.app
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.database.Cursor
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
+import android.view.Window
+import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
-import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.WindowCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.documentfile.provider.DocumentFile
 import com.arzip.app.archive.ArchiveEngine
-import com.arzip.app.archive.SelectedSource
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
-import com.google.android.material.progressindicator.LinearProgressIndicator
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
-import java.io.File
+import com.arzip.app.archive.ArchivePathPolicy
+import com.arzip.app.archive.ArchiveSink
+import com.arzip.app.archive.ArchiveSource
+import java.io.IOException
+import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.zip.Deflater
 
-/**
- * Main screen for ArZip.
- *
- * Archive operations run on a single background thread. Files are accessed only
- * through Android's Storage Access Framework; no broad storage permission is used.
- */
-class MainActivity : AppCompatActivity() {
-
-    private val worker = Executors.newSingleThreadExecutor()
-    private lateinit var archiveEngine: ArchiveEngine
-
-    private lateinit var selectedList: LinearLayout
-    private lateinit var selectedSummary: TextView
+class MainActivity : Activity() {
+    private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private lateinit var compressButton: Button
+    private lateinit var extractButton: Button
+    private lateinit var progressBar: ProgressBar
     private lateinit var statusText: TextView
-    private lateinit var progress: LinearProgressIndicator
-    private lateinit var archiveNameInput: TextInputEditText
-    private lateinit var compressionSpinner: Spinner
-    private lateinit var addFilesButton: MaterialButton
-    private lateinit var addFolderButton: MaterialButton
-    private lateinit var clearButton: MaterialButton
-    private lateinit var createButton: MaterialButton
-    private lateinit var extractButton: MaterialButton
-    private lateinit var shareButton: MaterialButton
-
-    private val selectedSources = mutableListOf<SelectedSource>()
-    private var lastOutputUri: Uri? = null
-    private var pendingArchiveUri: Uri? = null
-    private var isBusy = false
-
-    private val pickFiles =
-        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            uris.forEach { uri ->
-                persistReadPermission(uri)
-                addSource(SelectedSource(uri, displayName(uri) ?: "فایل بدون نام", false))
-            }
-            renderSelectedSources()
-            if (uris.isNotEmpty()) showMessage("${uris.size} فایل اضافه شد.")
-        }
-
-    private val pickFolder =
-        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) {
-                persistTreePermission(uri)
-                val name = DocumentFile.fromTreeUri(this, uri)?.name ?: "پوشه"
-                addSource(SelectedSource(uri, name, true))
-                renderSelectedSources()
-                showMessage("پوشه به فهرست انتخاب‌ها اضافه شد.")
-            }
-        }
-
-    private val createDocument =
-        registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-            if (uri != null) startCompression(uri) else showMessage("ذخیره‌سازی لغو شد.")
-        }
-
-    private val pickArchive =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                persistReadPermission(uri)
-                pendingArchiveUri = uri
-                pickDestination.launch(null)
-            }
-        }
-
-    private val pickDestination =
-        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            val archiveUri = pendingArchiveUri
-            pendingArchiveUri = null
-            if (uri != null && archiveUri != null) {
-                persistTreePermission(uri)
-                startExtraction(archiveUri, uri)
-            } else {
-                showMessage("انتخاب پوشه مقصد لغو شد.")
-            }
-        }
+    private var pendingSourceUris: List<Uri> = emptyList()
+    private var pendingZipUri: Uri? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, true)
-        window.statusBarColor = Color.rgb(9, 15, 27)
-        window.navigationBarColor = Color.rgb(9, 15, 27)
-        window.decorView.layoutDirection = View.LAYOUT_DIRECTION_RTL
-
-        archiveEngine = ArchiveEngine(applicationContext)
-        cleanupStaleTemporaryFiles()
-        buildInterface()
-        restoreState(savedInstanceState)
+        title = "آرزیپ"
+        window.configureSystemBars()
+        buildScreen()
+        showStatus("آماده‌ایم. یکی از عملیات‌ها را انتخاب کن.", false)
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putStringArrayList(STATE_SOURCE_URIS, ArrayList(selectedSources.map { it.uri.toString() }))
-        outState.putStringArrayList(STATE_SOURCE_NAMES, ArrayList(selectedSources.map { it.name }))
-        outState.putStringArrayList(
-            STATE_SOURCE_TYPES,
-            ArrayList(selectedSources.map { if (it.isDirectory) "directory" else "file" })
-        )
-        outState.putString(STATE_LAST_OUTPUT, lastOutputUri?.toString())
-        outState.putString(STATE_PENDING_ARCHIVE, pendingArchiveUri?.toString())
-        outState.putString(STATE_ARCHIVE_NAME, archiveNameInput.text?.toString())
-        outState.putInt(STATE_COMPRESSION, compressionSpinner.selectedItemPosition)
-        super.onSaveInstanceState(outState)
-    }
-
-    override fun onDestroy() {
-        // Let any active archive operation finish its cleanup.
-        worker.shutdown()
-        super.onDestroy()
-    }
-
-    private fun buildInterface() {
+    private fun buildScreen() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setBackgroundColor(COLOR_BACKGROUND)
+            setBackgroundColor(BACKGROUND)
+            setPadding(dp(20), dp(14), dp(20), dp(20))
         }
-        page.addView(buildTopBar(), LinearLayout.LayoutParams(-1, dp(76)))
+        val initialLeft = page.paddingLeft
+        val initialTop = page.paddingTop
+        val initialRight = page.paddingRight
+        val initialBottom = page.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(page) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(
+                initialLeft + bars.left, initialTop + bars.top,
+                initialRight + bars.right, initialBottom + bars.bottom
+            )
+            insets
+        }
 
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            setPadding(dp(16), dp(4), dp(16), dp(30))
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
-        content.addView(buildHero(), cardParams(bottom = 18))
-        content.addView(buildSourceCard(), cardParams(bottom = 14))
-        content.addView(buildCreateCard(), cardParams(bottom = 14))
-        content.addView(buildExtractCard(), cardParams(bottom = 14))
-        content.addView(buildStatusCard(), cardParams(bottom = 14))
-        content.addView(buildPrivacyNote(), cardParams(bottom = 10))
-        scroll.addView(content, ViewGroup.LayoutParams(-1, -2))
-        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        setContentView(page)
-        renderSelectedSources()
-    }
-
-    private fun buildTopBar(): View {
-        val bar = LinearLayout(this).apply {
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setPadding(dp(20), dp(10), dp(20), dp(8))
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
-
         val mark = TextView(this).apply {
-            text = "AZ"
-            textSize = 17f
-            typeface = Typeface.DEFAULT_BOLD
+            text = "ZIP"
+            textSize = 15f
+            setTextColor(BACKGROUND)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
             gravity = Gravity.CENTER
-            setTextColor(COLOR_BACKGROUND)
-            background = roundedBackground(COLOR_ACCENT, 16)
+            background = rounded(ACCENT, dp(17).toFloat())
         }
-        bar.addView(mark, LinearLayout.LayoutParams(dp(46), dp(46)))
-
-        val brand = LinearLayout(this).apply {
+        header.addView(mark, LinearLayout.LayoutParams(dp(58), dp(58)))
+        val brandCopy = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             setPadding(dp(12), 0, 0, 0)
         }
-        brand.addView(text("آرزیپ", 19f, COLOR_TEXT, true))
-        brand.addView(text("مدیریت فایل‌های فشرده", 11f, COLOR_MUTED))
-        bar.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        brandCopy.addView(makeText("آرزیپ", 26f, TEXT_PRIMARY, true))
+        brandCopy.addView(makeText("مدیریت ساده و امن فایل‌های فشرده", 12f, TEXT_MUTED, false))
+        header.addView(brandCopy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        content.addView(header, bottomMargin(dp(24)))
 
-        val privacy = TextView(this).apply {
-            text = "●  آفلاین"
-            textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(COLOR_ACCENT)
-            gravity = Gravity.CENTER
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = roundedBackground(COLOR_ACCENT_SOFT, 30)
-        }
-        bar.addView(privacy)
-        return bar
-    }
+        val intro = makePanel()
+        intro.addView(makeText("فایل‌هایت را مرتب کن", 21f, TEXT_PRIMARY, true))
+        intro.addView(makeText(
+            "چند فایل را به یک ZIP تبدیل کن یا محتوای یک آرشیو را در پوشه‌ای که انتخاب می‌کنی استخراج کن.",
+            14f, TEXT_MUTED, false
+        ), topMargin(dp(8)))
+        content.addView(intro, bottomMargin(dp(18)))
 
-    private fun buildHero(): View {
-        val card = newCard(COLOR_PANEL_HERO)
-        val column = verticalColumn(dp(22))
-        column.addView(text("ساده، سریع و خصوصی", 12f, COLOR_ACCENT, true), bottomParams(12))
-        column.addView(text("فایل‌هات رو مرتب کن.", 27f, COLOR_TEXT, true), bottomParams(8))
-        column.addView(
-            text(
-                "فایل‌ها و پوشه‌ها را به ZIP تبدیل کن یا محتوای آرشیو را در محل دلخواهت استخراج کن.",
-                14f,
-                COLOR_MUTED
-            ),
-            bottomParams(18)
-        )
+        val compressPanel = makePanel()
+        compressPanel.addView(makeText("ساخت آرشیو فشرده", 17f, TEXT_PRIMARY, true))
+        compressPanel.addView(makeText(
+            "یک یا چند فایل را انتخاب کن و محل ذخیره فایل ZIP را مشخص کن.",
+            13f, TEXT_MUTED, false
+        ), topMargin(dp(6)))
+        compressButton = makeActionButton(
+            R.id.action_compress, "انتخاب فایل‌ها و ساخت ZIP", ACCENT, BACKGROUND
+        ) { chooseFilesToCompress() }
+        compressPanel.addView(compressButton, topMargin(dp(14)))
+        content.addView(compressPanel, bottomMargin(dp(14)))
 
-        val chips = LinearLayout(this).apply {
+        val extractPanel = makePanel()
+        extractPanel.addView(makeText("استخراج آرشیو", 17f, TEXT_PRIMARY, true))
+        extractPanel.addView(makeText(
+            "فایل ZIP را انتخاب کن و سپس پوشه مقصد را مشخص کن.",
+            13f, TEXT_MUTED, false
+        ), topMargin(dp(6)))
+        extractButton = makeActionButton(
+            R.id.action_extract, "انتخاب ZIP و استخراج", SECONDARY, TEXT_PRIMARY
+        ) { chooseZipToExtract() }
+        extractPanel.addView(extractButton, topMargin(dp(14)))
+        content.addView(extractPanel, bottomMargin(dp(18)))
+
+        val statusPanel = makePanel()
+        val statusHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
-        chips.addView(infoChip("بدون اینترنت"))
-        chips.addView(space(8))
-        chips.addView(infoChip("بدون تبلیغات"))
-        chips.addView(space(8))
-        chips.addView(infoChip("انتخاب امن فایل"))
-        column.addView(chips)
-        card.addView(column)
-        return card
-    }
-
-    private fun buildSourceCard(): View {
-        val card = newCard()
-        val column = verticalColumn(dp(18))
-        column.addView(sectionTitle("۱", "انتخاب فایل‌ها"), bottomParams(10))
-        column.addView(
-            text("چند فایل یا یک پوشه را انتخاب کن. پوشه‌ها با ساختار داخلی‌شان به آرشیو اضافه می‌شوند.", 13f, COLOR_MUTED),
-            bottomParams(14)
-        )
-
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-        }
-        addFilesButton = button("＋  افزودن فایل", true).apply {
-            id = R.id.add_files_button
-            setOnClickListener { if (!isBusy) pickFiles.launch(arrayOf("*/*")) }
-        }
-        addFolderButton = button("▣  افزودن پوشه", false).apply {
-            id = R.id.add_folder_button
-            setOnClickListener { if (!isBusy) pickFolder.launch(null) }
-        }
-        actions.addView(addFilesButton, LinearLayout.LayoutParams(0, dp(50), 1f))
-        actions.addView(space(10))
-        actions.addView(addFolderButton, LinearLayout.LayoutParams(0, dp(50), 1f))
-        column.addView(actions, bottomParams(16))
-
-        selectedSummary = text("هنوز موردی انتخاب نشده است.", 12f, COLOR_MUTED)
-        selectedSummary.id = R.id.selected_summary
-        column.addView(selectedSummary, bottomParams(8))
-
-        selectedList = verticalColumn(0)
-        column.addView(selectedList, bottomParams(8))
-
-        clearButton = button("پاک‌کردن فهرست", false).apply {
-            setOnClickListener {
-                if (!isBusy) {
-                    selectedSources.clear()
-                    renderSelectedSources()
-                }
-            }
-        }
-        column.addView(clearButton, LinearLayout.LayoutParams(-1, dp(44)))
-        card.addView(column)
-        return card
-    }
-
-    private fun buildCreateCard(): View {
-        val card = newCard()
-        val column = verticalColumn(dp(18))
-        column.addView(sectionTitle("۲", "ساخت فایل ZIP"), bottomParams(10))
-        column.addView(
-            text("برای آرشیو نام انتخاب کن و میزان فشرده‌سازی را مشخص کن.", 13f, COLOR_MUTED),
-            bottomParams(14)
-        )
-
-        val nameLayout = TextInputLayout(this).apply {
-            hint = "نام فایل خروجی"
-            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-            boxBackgroundColor = COLOR_FIELD
-            boxStrokeColor = COLOR_STROKE
-            setHintTextColor(ColorStateList.valueOf(COLOR_MUTED))
-            setBoxCornerRadii(
-                dp(14).toFloat(),
-                dp(14).toFloat(),
-                dp(14).toFloat(),
-                dp(14).toFloat()
-            )
-        }
-        archiveNameInput = TextInputEditText(this).apply {
-            id = R.id.archive_name_input
-            setTextColor(COLOR_TEXT)
-            setHintTextColor(COLOR_MUTED)
-            textSize = 14f
-            setSingleLine(true)
-            hint = "مثلاً documents"
-            setPadding(dp(12), dp(15), dp(12), dp(15))
-            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-        }
-        nameLayout.addView(archiveNameInput, ViewGroup.LayoutParams(-1, -2))
-        column.addView(nameLayout, bottomParams(14))
-
-        column.addView(text("سطح فشرده‌سازی", 12f, COLOR_MUTED, true), bottomParams(6))
-        compressionSpinner = Spinner(this).apply {
-            id = R.id.compression_spinner
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf(
-                    "متعادل — پیشنهاد آرزیپ",
-                    "فشرده‌سازی بیشتر — سرعت کمتر",
-                    "سرعت بیشتر — فشرده‌سازی کمتر"
-                )
-            )
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            backgroundTintList = ColorStateList.valueOf(COLOR_ACCENT)
-        }
-        column.addView(compressionSpinner, bottomParams(16))
-
-        createButton = button("ساخت و ذخیره فایل ZIP", true).apply {
-            id = R.id.create_zip_button
-            setOnClickListener { requestCreateArchive() }
-        }
-        column.addView(createButton, LinearLayout.LayoutParams(-1, dp(54)))
-        card.addView(column)
-        return card
-    }
-
-    private fun buildExtractCard(): View {
-        val card = newCard()
-        val column = verticalColumn(dp(18))
-        column.addView(sectionTitle("۳", "استخراج آرشیو"), bottomParams(10))
-        column.addView(
-            text("فایل ZIP را انتخاب کن و سپس پوشه مقصد را مشخص کن. فایل‌ها ابتدا بررسی می‌شوند و بعد ذخیره خواهند شد.", 13f, COLOR_MUTED),
-            bottomParams(14)
-        )
-
-        extractButton = button("انتخاب ZIP و پوشه مقصد", true).apply {
-            id = R.id.extract_zip_button
-            setOnClickListener {
-                if (!isBusy) {
-                    pickArchive.launch(
-                        arrayOf(
-                            "application/zip",
-                            "application/x-zip-compressed",
-                            "application/octet-stream"
-                        )
-                    )
-                }
-            }
-        }
-        column.addView(extractButton, LinearLayout.LayoutParams(-1, dp(52)))
-
-        shareButton = button("اشتراک‌گذاری آخرین ZIP", false).apply {
-            id = R.id.share_zip_button
-            isEnabled = false
-            setOnClickListener { shareLastArchive() }
-        }
-        column.addView(
-            shareButton,
-            LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10) }
-        )
-
-        card.addView(column)
-        return card
-    }
-
-    private fun buildStatusCard(): View {
-        val card = newCard(COLOR_PANEL_ALT)
-        val column = verticalColumn(dp(18))
-        column.addView(text("وضعیت عملیات", 16f, COLOR_TEXT, true), bottomParams(8))
-        statusText = text("آماده‌به‌کار؛ هنوز عملیاتی انجام نشده است.", 13f, COLOR_MUTED)
-        statusText.id = R.id.status_message
-        statusText.minHeight = dp(42)
-        column.addView(statusText, bottomParams(10))
-
-        progress = LinearProgressIndicator(this).apply {
-            id = R.id.operation_progress
+        statusHeader.addView(makeText("وضعیت عملیات", 14f, TEXT_PRIMARY, true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        progressBar = ProgressBar(this).apply {
             isIndeterminate = true
+            indeterminateTintList = ColorStateList.valueOf(ACCENT)
             visibility = View.GONE
-            trackThickness = dp(5)
-            setIndicatorColor(COLOR_ACCENT)
-            trackColor = COLOR_STROKE
         }
-        column.addView(progress, LinearLayout.LayoutParams(-1, dp(6)))
-        card.addView(column)
-        return card
-    }
+        statusHeader.addView(progressBar, LinearLayout.LayoutParams(dp(24), dp(24)))
+        statusPanel.addView(statusHeader)
+        statusText = makeText("آماده", 13f, TEXT_MUTED, false)
+        statusText.setLineSpacing(dp(3).toFloat(), 1f)
+        statusPanel.addView(statusText, topMargin(dp(10)))
+        content.addView(statusPanel, bottomMargin(dp(18)))
 
-    private fun buildPrivacyNote(): View {
-        val note = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = roundedBackground(COLOR_ACCENT_SOFT, 16)
-        }
-        note.addView(text("✓", 18f, COLOR_ACCENT, true), LinearLayout.LayoutParams(dp(30), -2))
-        note.addView(
-            text(
-                "آرزیپ برای کار با فایل‌ها به اینترنت نیاز ندارد. دسترسی فقط به مواردی داده می‌شود که خودت انتخاب می‌کنی.",
-                12f,
-                COLOR_TEXT
-            ),
-            LinearLayout.LayoutParams(0, -2, 1f)
+        val privacy = makeText(
+            "حریم خصوصی: فایل‌ها روی همین دستگاه پردازش می‌شوند و به سروری ارسال نمی‌شوند. برای دسترسی، فقط فایل یا پوشه موردنظر را از پنجره اندروید انتخاب کن.",
+            11f, TEXT_MUTED, false
         )
-        return note
+        privacy.gravity = Gravity.CENTER
+        privacy.setPadding(dp(8), dp(4), dp(8), dp(8))
+        content.addView(privacy, bottomMargin(dp(8)))
+
+        scroll.addView(content, ScrollView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        page.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        setContentView(page)
     }
 
-    private fun renderSelectedSources() {
-        if (!::selectedList.isInitialized) return
-        selectedList.removeAllViews()
-        selectedSummary.text = when (selectedSources.size) {
-            0 -> "هنوز موردی انتخاب نشده است."
-            1 -> "۱ مورد انتخاب شده"
-            else -> "${selectedSources.size} مورد انتخاب شده"
+    private fun chooseFilesToCompress() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
+        launchPicker(intent, REQUEST_COMPRESS_FILES)
+    }
 
-        selectedSources.toList().forEach { source ->
-            val row = MaterialCardView(this).apply {
-                radius = dp(14).toFloat()
-                cardElevation = 0f
-                strokeWidth = dp(1)
-                strokeColor = COLOR_STROKE
-                setCardBackgroundColor(COLOR_ROW)
-                layoutDirection = View.LAYOUT_DIRECTION_RTL
-            }
-            val content = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutDirection = View.LAYOUT_DIRECTION_RTL
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-            }
+    private fun chooseZipToExtract() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                "application/zip", "application/x-zip-compressed", "application/octet-stream"
+            ))
+        }
+        launchPicker(intent, REQUEST_EXTRACT_ZIP)
+    }
 
-            content.addView(
-                text(if (source.isDirectory) "▣" else "▤", 18f, COLOR_ACCENT, true),
-                LinearLayout.LayoutParams(dp(34), dp(38))
+    private fun chooseDestinationForZip() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, "ArZip_${timestamp()}.zip")
+        }
+        launchPicker(intent, REQUEST_CREATE_ZIP)
+    }
+
+    private fun chooseDestinationFolder() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
             )
-            val details = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            details.addView(text(source.name, 12f, COLOR_TEXT, true).apply { maxLines = 2 })
-            details.addView(text(if (source.isDirectory) "پوشه" else "فایل", 10f, COLOR_MUTED))
-            content.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        launchPicker(intent, REQUEST_DESTINATION_FOLDER)
+    }
 
-            val removeButton = button("حذف", false).apply {
-                textSize = 11f
-                minWidth = dp(56)
-                setPadding(dp(4), 0, dp(4), 0)
-                setOnClickListener {
-                    if (!isBusy) {
-                        selectedSources.removeAll { it.uri == source.uri }
-                        renderSelectedSources()
-                    }
+    private fun launchPicker(intent: Intent, requestCode: Int) {
+        try {
+            startActivityForResult(intent, requestCode)
+        } catch (_: ActivityNotFoundException) {
+            showStatus("مدیر فایل مناسبی روی گوشی پیدا نشد. یک برنامه مدیریت فایل نصب یا فعال کن.", true)
+        } catch (error: Exception) {
+            showStatus("باز کردن انتخاب‌گر فایل ممکن نشد: ${error.localizedMessage ?: "خطای نامشخص"}", true)
+        }
+    }
+
+    @Deprecated("Uses the platform document picker for broad Android compatibility.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) {
+            showStatus("عملیات لغو شد.", false)
+            return
+        }
+        when (requestCode) {
+            REQUEST_COMPRESS_FILES -> {
+                val selected = collectSelectedUris(data)
+                if (selected.isEmpty()) {
+                    showStatus("فایلی انتخاب نشد.", true)
+                } else {
+                    pendingSourceUris = selected
+                    chooseDestinationForZip()
                 }
             }
-            content.addView(removeButton, LinearLayout.LayoutParams(dp(62), dp(36)))
-            row.addView(content)
-            selectedList.addView(
-                row,
-                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) }
-            )
+            REQUEST_CREATE_ZIP -> {
+                val destination = data.data
+                val sources = pendingSourceUris
+                pendingSourceUris = emptyList()
+                if (destination == null || sources.isEmpty()) {
+                    showStatus("فایل مقصد یا فایل‌های ورودی مشخص نشدند.", true)
+                } else {
+                    compressTo(destination, sources)
+                }
+            }
+            REQUEST_EXTRACT_ZIP -> {
+                val zipUri = data.data
+                if (zipUri == null) {
+                    showStatus("فایل ZIP انتخاب نشد.", true)
+                } else if (!looksLikeZip(zipUri)) {
+                    showStatus("فایل انتخاب‌شده پسوند یا نوع ZIP ندارد.", true)
+                } else {
+                    pendingZipUri = zipUri
+                    chooseDestinationFolder()
+                }
+            }
+            REQUEST_DESTINATION_FOLDER -> {
+                val folderUri = data.data
+                val zipUri = pendingZipUri
+                pendingZipUri = null
+                if (folderUri == null || zipUri == null) {
+                    showStatus("فایل ZIP یا پوشه مقصد مشخص نشد.", true)
+                } else {
+                    keepFolderPermission(folderUri, data.flags)
+                    extractTo(zipUri, folderUri)
+                }
+            }
         }
-        if (::clearButton.isInitialized) clearButton.isEnabled = !isBusy && selectedSources.isNotEmpty()
     }
 
-    private fun requestCreateArchive() {
-        if (isBusy) return
-        if (selectedSources.isEmpty()) {
-            showMessage("ابتدا حداقل یک فایل یا پوشه انتخاب کن.")
-            return
+    private fun collectSelectedUris(data: Intent): List<Uri> {
+        val results = linkedSetOf<Uri>()
+        data.clipData?.let { clip ->
+            for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let(results::add)
         }
-        createDocument.launch(ArchiveName.normalize(archiveNameInput.text?.toString().orEmpty()))
+        data.data?.let(results::add)
+        return results.toList()
     }
 
-    private fun startCompression(destinationUri: Uri) {
-        if (isBusy) return
-        val currentSelections = selectedSources.toList()
-        if (currentSelections.isEmpty()) {
-            showMessage("فهرست انتخاب‌ها خالی است.")
-            return
-        }
-
-        val level = when (compressionSpinner.selectedItemPosition) {
-            1 -> Deflater.BEST_COMPRESSION
-            2 -> Deflater.BEST_SPEED
-            else -> Deflater.DEFAULT_COMPRESSION
-        }
-        setBusy(true, "در حال آماده‌سازی فایل‌ها…", indeterminate = false)
-
-        try {
-            worker.execute {
-                var temporaryZip: File? = null
+    private fun compressTo(destination: Uri, sources: List<Uri>) {
+        runArchiveTask("در حال آماده‌سازی فایل ZIP...") {
+            val archiveSources = sources.map { sourceUri ->
+                ArchiveSource(queryDisplayName(sourceUri)) {
+                    contentResolver.openInputStream(sourceUri)
+                        ?: throw IOException("خواندن یکی از فایل‌های انتخاب‌شده ممکن نیست.")
+                }
+            }
+            val output = contentResolver.openOutputStream(destination, "w")
+                ?: throw IOException("ساخت فایل مقصد ممکن نیست.")
+            try {
+                ArchiveEngine.createZip(archiveSources, output) { completed, total, currentName ->
+                    postProgress("در حال فشرده‌سازی $completed از $total: $currentName")
+                }
+            } catch (error: Exception) {
                 try {
-                    val createdZip = archiveEngine.createZip(currentSelections, level) { done, total, label ->
-                        postUi {
-                            statusText.text = "فشرده‌سازی $done از $total: ${label.take(48)}"
-                            val percent = if (total > 0) (done * 100 / total).coerceIn(0, 100) else 0
-                            progress.setProgressCompat(percent, true)
-                        }
-                    }
-                    temporaryZip = createdZip
-                    postUi { statusText.text = "در حال ذخیره فایل ZIP…" }
-
-                    val expectedBytes = createdZip.length()
-                    val copiedBytes = contentResolver.openOutputStream(destinationUri, "w")?.use { output ->
-                        createdZip.inputStream().buffered().use { input ->
-                            input.copyTo(output, DEFAULT_BUFFER_SIZE)
-                        }
-                    } ?: throw IllegalStateException("ساخت فایل مقصد یا نوشتن در آن ممکن نشد.")
-
-                    check(copiedBytes == expectedBytes) {
-                        "ذخیره‌سازی کامل نشد؛ اندازه فایل نوشته‌شده با فایل اصلی برابر نیست."
-                    }
-
-                    postUi {
-                        lastOutputUri = destinationUri
-                        shareButton.isEnabled = true
-                        setBusy(false, "فایل ZIP با موفقیت ذخیره شد. حجم: ${formatSize(expectedBytes)}")
-                        showMessage("فشرده‌سازی با موفقیت انجام شد.")
-                    }
-                } catch (error: Exception) {
-                    runCatching { DocumentFile.fromSingleUri(this, destinationUri)?.delete() }
-                    postUi {
-                        setBusy(false, userFriendlyError(error))
-                        showMessage("ساخت ZIP انجام نشد. پیام وضعیت را بررسی کن.")
-                    }
-                } finally {
-                    temporaryZip?.delete()
+                    DocumentsContract.deleteDocument(contentResolver, destination)
+                } catch (_: Exception) {
+                    // Some document providers do not support deleting a partially written item.
                 }
+                throw error
             }
-        } catch (error: Exception) {
-            setBusy(false, userFriendlyError(error))
+            "فایل ZIP با موفقیت ساخته شد."
         }
     }
 
-    private fun startExtraction(archiveUri: Uri, destinationUri: Uri) {
-        if (isBusy) return
-        setBusy(true, "در حال بررسی آرشیو و آماده‌سازی استخراج…", indeterminate = true)
-        try {
-            worker.execute {
-                try {
-                    val count = archiveEngine.extractZip(archiveUri, destinationUri) { message ->
-                        postUi { statusText.text = message.take(180) }
-                    }
-                    postUi {
-                        setBusy(false, "استخراج کامل شد؛ $count فایل در پوشه‌ای جدید ذخیره شد.")
-                        showMessage("استخراج با موفقیت انجام شد.")
-                    }
-                } catch (error: Exception) {
-                    postUi {
-                        setBusy(false, userFriendlyError(error))
-                        showMessage("استخراج انجام نشد. فایل ZIP یا دسترسی پوشه مقصد را بررسی کن.")
-                    }
+    private fun extractTo(zipUri: Uri, destinationTreeUri: Uri) {
+        runArchiveTask("در حال آماده‌سازی استخراج...") {
+            val input = contentResolver.openInputStream(zipUri)
+                ?: throw IOException("خواندن فایل ZIP ممکن نیست.")
+            val sink = SafDocumentSink(this, destinationTreeUri)
+            val summary = ArchiveEngine.extractZip(input, sink) { count, name ->
+                postProgress("در حال استخراج مورد $count: $name")
+            }
+            "استخراج تمام شد: ${summary.filesWritten} فایل، ${summary.directoriesCreated} پوشه، ${summary.skippedEntries} مورد ردشده."
+        }
+    }
+
+    private fun runArchiveTask(startMessage: String, task: () -> String) {
+        setBusy(true, startMessage, false)
+        worker.execute {
+            try {
+                val result = task()
+                mainHandler.post { setBusy(false, result, false) }
+            } catch (error: Exception) {
+                val message = when (error) {
+                    is SecurityException -> "دسترسی به فایل یا پوشه داده نشد."
+                    is java.util.zip.ZipException -> "فایل ZIP خراب است یا قالب آن پشتیبانی نمی‌شود."
+                    else -> error.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "خطای نامشخص هنگام انجام عملیات."
                 }
+                mainHandler.post { setBusy(false, "عملیات انجام نشد: $message", true) }
             }
-        } catch (error: Exception) {
-            setBusy(false, userFriendlyError(error))
         }
     }
 
-    private fun shareLastArchive() {
-        if (isBusy) return
-        val uri = lastOutputUri ?: run {
-            showMessage("هنوز فایل ZIPای برای اشتراک‌گذاری ساخته نشده است.")
-            return
-        }
-
-        try {
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/zip"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                clipData = android.content.ClipData.newUri(contentResolver, "ArZip archive", uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            startActivity(Intent.createChooser(shareIntent, "اشتراک‌گذاری فایل ZIP"))
-        } catch (error: Exception) {
-            showMessage(userFriendlyError(error))
-        }
+    private fun postProgress(message: String) {
+        mainHandler.post { showStatus(message, false) }
     }
 
-    private fun restoreState(state: Bundle?) {
-        if (state == null) return
-        val uris = state.getStringArrayList(STATE_SOURCE_URIS).orEmpty()
-        val names = state.getStringArrayList(STATE_SOURCE_NAMES).orEmpty()
-        val types = state.getStringArrayList(STATE_SOURCE_TYPES).orEmpty()
-
-        uris.forEachIndexed { index, uriText ->
-            val uri = runCatching { Uri.parse(uriText) }.getOrNull() ?: return@forEachIndexed
-            selectedSources.add(
-                SelectedSource(
-                    uri,
-                    names.getOrNull(index) ?: "فایل",
-                    types.getOrNull(index) == "directory"
-                )
-            )
-        }
-
-        state.getString(STATE_LAST_OUTPUT)?.let { lastOutputUri = Uri.parse(it) }
-        state.getString(STATE_PENDING_ARCHIVE)?.let { pendingArchiveUri = Uri.parse(it) }
-        state.getString(STATE_ARCHIVE_NAME)?.let { archiveNameInput.setText(it) }
-        compressionSpinner.setSelection(state.getInt(STATE_COMPRESSION, 0).coerceIn(0, 2))
-        shareButton.isEnabled = lastOutputUri != null
-        renderSelectedSources()
-    }
-
-    private fun addSource(source: SelectedSource) {
-        if (selectedSources.none { it.uri == source.uri }) selectedSources.add(source)
-    }
-
-    private fun persistReadPermission(uri: Uri) {
-        try {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: SecurityException) {
-            // Some document providers grant only temporary access.
-        } catch (_: IllegalArgumentException) {
-            // The provider did not return a persistable document URI.
-        }
-    }
-
-    private fun persistTreePermission(uri: Uri) {
-        try {
-            contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
-        } catch (_: SecurityException) {
-            // The current selection can still be used while its temporary grant remains valid.
-        } catch (_: IllegalArgumentException) {
-            // The provider did not return a persistable tree URI.
-        }
-    }
-
-    private fun displayName(uri: Uri): String? {
-        return runCatching {
-            DocumentFile.fromSingleUri(this, uri)?.name ?: uri.lastPathSegment?.substringAfterLast('/')
-        }.getOrNull()
-    }
-
-    private fun setBusy(busy: Boolean, message: String, indeterminate: Boolean = true) {
-        isBusy = busy
-        statusText.text = message
-        progress.visibility = if (busy) View.VISIBLE else View.GONE
-        progress.isIndeterminate = indeterminate
-        if (busy && !indeterminate) progress.setProgressCompat(0, false)
-
-        addFilesButton.isEnabled = !busy
-        addFolderButton.isEnabled = !busy
-        clearButton.isEnabled = !busy && selectedSources.isNotEmpty()
-        createButton.isEnabled = !busy
+    private fun setBusy(busy: Boolean, message: String, isError: Boolean) {
+        compressButton.isEnabled = !busy
         extractButton.isEnabled = !busy
-        shareButton.isEnabled = !busy && lastOutputUri != null
-        archiveNameInput.isEnabled = !busy
-        compressionSpinner.isEnabled = !busy
+        compressButton.alpha = if (busy) 0.55f else 1f
+        extractButton.alpha = if (busy) 0.55f else 1f
+        progressBar.visibility = if (busy) View.VISIBLE else View.GONE
+        showStatus(message, isError)
     }
 
-    private fun postUi(action: () -> Unit) {
-        runOnUiThread {
-            if (!isFinishing && !isDestroyed) action()
-        }
+    private fun showStatus(message: String, isError: Boolean) {
+        if (!::statusText.isInitialized) return
+        statusText.text = message
+        statusText.setTextColor(if (isError) ERROR else TEXT_MUTED)
     }
 
-    private fun cleanupStaleTemporaryFiles() {
-        val cutoff = System.currentTimeMillis() - TEMP_FILE_MAX_AGE_MS
-        applicationContext.cacheDir.listFiles()
-            ?.filter {
-                (it.name.startsWith("arzip_in_") ||
-                    it.name.startsWith("arzip_out_") ||
-                    it.name.startsWith("arzip_")) &&
-                    it.lastModified() < cutoff
+    private fun queryDisplayName(uri: Uri): String {
+        var cursor: Cursor? = null
+        return try {
+            cursor = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            if (cursor != null && cursor.moveToFirst()) {
+                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (column >= 0) cursor.getString(column)?.takeIf { it.isNotBlank() } ?: "file"
+                else "file"
+            } else {
+                uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"
             }
-            ?.forEach { it.deleteRecursively() }
-    }
-
-    private fun userFriendlyError(error: Exception): String {
-        val raw = error.message.orEmpty()
-        return when {
-            error is SecurityException ->
-                "دسترسی به فایل یا پوشه کافی نیست. دوباره آن را از انتخاب‌گر اندروید انتخاب کن."
-            raw.contains("encrypted", ignoreCase = true) ||
-                raw.contains("encryption", ignoreCase = true) ||
-                raw.contains("رمز", ignoreCase = true) ->
-                "این آرشیو رمزگذاری شده یا از روش پشتیبانی‌نشده‌ای استفاده می‌کند. نسخه فعلی ZIP استاندارد بدون رمز را پشتیبانی می‌کند."
-            raw.contains("No space", ignoreCase = true) ||
-                raw.contains("space left", ignoreCase = true) ||
-                raw.contains("فضای", ignoreCase = true) ->
-                "فضای خالی دستگاه کافی نیست."
-            raw.isBlank() ->
-                "عملیات انجام نشد. سلامت فایل و دسترسی پوشه را بررسی کن."
-            else -> raw.take(220)
+        } catch (_: Exception) {
+            "file"
+        } finally {
+            cursor?.close()
         }
     }
 
-    private fun formatSize(bytes: Long): String {
-        return when {
-            bytes >= 1024L * 1024L * 1024L ->
-                String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
-            bytes >= 1024L * 1024L ->
-                String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
-            bytes >= 1024L ->
-                String.format(Locale.US, "%.1f KB", bytes / 1024.0)
-            else -> "$bytes B"
-        }
+    private fun looksLikeZip(uri: Uri): Boolean {
+        val name = queryDisplayName(uri).lowercase(Locale.ROOT)
+        val mime = contentResolver.getType(uri)?.lowercase(Locale.ROOT).orEmpty()
+        return name.endsWith(".zip") ||
+            mime == "application/zip" ||
+            mime == "application/x-zip-compressed"
     }
 
-    private fun showMessage(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-    }
-
-    private fun newCard(color: Int = COLOR_PANEL): MaterialCardView {
-        return MaterialCardView(this).apply {
-            radius = dp(22).toFloat()
-            cardElevation = 0f
-            strokeWidth = dp(1)
-            strokeColor = COLOR_STROKE
-            setCardBackgroundColor(color)
-            useCompatPadding = false
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-        }
-    }
-
-    private fun verticalColumn(padding: Int): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            if (padding > 0) setPadding(padding, padding, padding, padding)
-        }
-    }
-
-    private fun sectionTitle(number: String, value: String): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-        }
-        val badge = TextView(this).apply {
-            text = number
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(COLOR_BACKGROUND)
-            background = roundedBackground(COLOR_ACCENT, 20)
-        }
-        row.addView(badge, LinearLayout.LayoutParams(dp(30), dp(30)))
-        row.addView(
-            text(value, 17f, COLOR_TEXT, true),
-            LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(10) }
+    private fun keepFolderPermission(uri: Uri, returnedFlags: Int) {
+        val permissions = returnedFlags and (
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         )
-        return row
-    }
-
-    private fun infoChip(value: String): View {
-        return TextView(this).apply {
-            text = value
-            textSize = 10f
-            setTextColor(COLOR_TEXT)
-            setPadding(dp(9), dp(7), dp(9), dp(7))
-            background = roundedBackground(COLOR_ROW, 30)
+        try {
+            contentResolver.takePersistableUriPermission(uri, permissions)
+        } catch (_: SecurityException) {
+            // The temporary grant remains valid for this operation.
+        } catch (_: IllegalArgumentException) {
+            // Some providers do not offer persistable grants.
         }
     }
 
-    private fun text(value: String, size: Float, color: Int, bold: Boolean = false): TextView {
-        return TextView(this).apply {
+    private fun timestamp(): String =
+        SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+
+    private fun makePanel(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutDirection = View.LAYOUT_DIRECTION_RTL
+        setPadding(dp(18), dp(18), dp(18), dp(18))
+        background = rounded(PANEL, dp(18).toFloat(), STROKE)
+    }
+
+    private fun makeText(value: String, size: Float, color: Int, bold: Boolean): TextView =
+        TextView(this).apply {
             text = value
             textSize = size
             setTextColor(color)
-            if (bold) typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER_VERTICAL
+            typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+            gravity = Gravity.RIGHT
+            textDirection = View.TEXT_DIRECTION_RTL
             includeFontPadding = true
-            setLineSpacing(dp(2).toFloat(), 1f)
         }
+
+    private fun makeActionButton(
+        id: Int,
+        label: String,
+        backgroundColor: Int,
+        foregroundColor: Int,
+        action: () -> Unit
+    ): Button = Button(this).apply {
+        this.id = id
+        text = label
+        isAllCaps = false
+        textSize = 14f
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        setTextColor(foregroundColor)
+        minHeight = dp(56)
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        background = rounded(backgroundColor, dp(14).toFloat())
+        stateListAnimator = null
+        setOnClickListener { action() }
     }
 
-    private fun button(value: String, primary: Boolean): MaterialButton {
-        return MaterialButton(this).apply {
-            text = value
-            isAllCaps = false
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            cornerRadius = dp(15)
-            insetTop = 0
-            insetBottom = 0
-            minHeight = dp(44)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            if (primary) {
-                setTextColor(COLOR_BACKGROUND)
-                backgroundTintList = ColorStateList.valueOf(COLOR_ACCENT)
-                rippleColor = ColorStateList.valueOf(Color.argb(35, 255, 255, 255))
-            } else {
-                setTextColor(COLOR_TEXT)
-                backgroundTintList = ColorStateList.valueOf(COLOR_ROW)
-                strokeColor = ColorStateList.valueOf(COLOR_STROKE)
-                strokeWidth = dp(1)
-            }
-        }
-    }
-
-    private fun roundedBackground(color: Int, radiusDp: Int): GradientDrawable {
-        return GradientDrawable().apply {
+    private fun rounded(color: Int, radius: Float, strokeColor: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
             setColor(color)
-            cornerRadius = dp(radiusDp).toFloat()
+            strokeColor?.let { setStroke(dp(1), it) }
+        }
+
+    private fun bottomMargin(value: Int) = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { bottomMargin = value }
+
+    private fun topMargin(value: Int) = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { topMargin = value }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    override fun onDestroy() {
+        if (isFinishing) worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun Window.configureSystemBars() {
+        statusBarColor = Color.TRANSPARENT
+        navigationBarColor = Color.TRANSPARENT
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            isNavigationBarContrastEnforced = false
+            isStatusBarContrastEnforced = false
         }
     }
 
-    private fun space(widthDp: Int): View {
-        return View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(widthDp), 1)
+    private class SafDocumentSink(context: Context, treeUri: Uri) : ArchiveSink {
+        private val resolver = context.contentResolver
+        private val root: DocumentFile = DocumentFile.fromTreeUri(context, treeUri)
+            ?: throw IOException("پوشه مقصد قابل دسترسی نیست.")
+
+        override fun createDirectory(relativePath: String) {
+            val safePath = ArchivePathPolicy.safeEntryPath(relativePath)
+                ?: throw IOException("نام پوشه داخل آرشیو معتبر نیست.")
+            ensureDirectoryPath(safePath.split('/'))
         }
-    }
 
-    private fun cardParams(
-        left: Int = 0,
-        top: Int = 0,
-        right: Int = 0,
-        bottom: Int = 0
-    ): LinearLayout.LayoutParams {
-        return LinearLayout.LayoutParams(-1, -2).apply {
-            setMargins(dp(left), dp(top), dp(right), dp(bottom))
+        override fun openFile(relativePath: String): OutputStream {
+            val safePath = ArchivePathPolicy.safeEntryPath(relativePath)
+                ?: throw IOException("نام فایل داخل آرشیو معتبر نیست.")
+            val segments = safePath.split('/')
+            val parent = ensureDirectoryPath(segments.dropLast(1))
+            val uniqueName = ArchivePathPolicy.uniqueFileName(segments.last()) {
+                parent.findFile(it) != null
+            }
+            val created = parent.createFile("application/octet-stream", uniqueName)
+                ?: throw IOException("ساخت فایل «$uniqueName» در پوشه مقصد ممکن نیست.")
+            return resolver.openOutputStream(created.uri, "w")
+                ?: throw IOException("نوشتن فایل «$uniqueName» ممکن نیست.")
         }
-    }
 
-    private fun bottomParams(bottom: Int): LinearLayout.LayoutParams {
-        return LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(bottom) }
-    }
-
-    private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density + 0.5f).toInt()
+        private fun ensureDirectoryPath(segments: List<String>): DocumentFile {
+            var current = root
+            for (segment in segments) {
+                if (segment.isBlank()) continue
+                val existing = current.findFile(segment)
+                current = when {
+                    existing == null -> current.createDirectory(segment)
+                        ?: throw IOException("ساخت پوشه «$segment» ممکن نیست.")
+                    existing.isDirectory -> existing
+                    else -> throw IOException("نام پوشه با یک فایل هم‌نام تداخل دارد: $segment")
+                }
+            }
+            return current
+        }
     }
 
     companion object {
-        private const val STATE_SOURCE_URIS = "arzip.source.uris"
-        private const val STATE_SOURCE_NAMES = "arzip.source.names"
-        private const val STATE_SOURCE_TYPES = "arzip.source.types"
-        private const val STATE_LAST_OUTPUT = "arzip.last.output"
-        private const val STATE_PENDING_ARCHIVE = "arzip.pending.archive"
-        private const val STATE_ARCHIVE_NAME = "arzip.archive.name"
-        private const val STATE_COMPRESSION = "arzip.compression"
-        private const val TEMP_FILE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
-
-        private val COLOR_BACKGROUND = Color.rgb(9, 15, 27)
-        private val COLOR_PANEL = Color.rgb(18, 28, 43)
-        private val COLOR_PANEL_ALT = Color.rgb(20, 33, 48)
-        private val COLOR_PANEL_HERO = Color.rgb(22, 43, 53)
-        private val COLOR_ROW = Color.rgb(27, 40, 56)
-        private val COLOR_FIELD = Color.rgb(13, 23, 36)
-        private val COLOR_STROKE = Color.rgb(47, 67, 83)
-        private val COLOR_TEXT = Color.rgb(239, 246, 250)
-        private val COLOR_MUTED = Color.rgb(164, 183, 197)
-        private val COLOR_ACCENT = Color.rgb(117, 224, 193)
-        private val COLOR_ACCENT_SOFT = Color.rgb(22, 55, 55)
+        private const val REQUEST_COMPRESS_FILES = 1001
+        private const val REQUEST_CREATE_ZIP = 1002
+        private const val REQUEST_EXTRACT_ZIP = 1003
+        private const val REQUEST_DESTINATION_FOLDER = 1004
+        private val BACKGROUND = Color.rgb(8, 17, 29)
+        private val PANEL = Color.rgb(17, 31, 47)
+        private val STROKE = Color.rgb(39, 59, 78)
+        private val ACCENT = Color.rgb(98, 230, 181)
+        private val SECONDARY = Color.rgb(35, 57, 79)
+        private val TEXT_PRIMARY = Color.rgb(241, 247, 250)
+        private val TEXT_MUTED = Color.rgb(170, 186, 199)
+        private val ERROR = Color.rgb(255, 135, 135)
     }
 }

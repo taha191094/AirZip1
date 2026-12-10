@@ -1,14 +1,6 @@
 .gradle/
-.idea/
 **/build/
 local.properties
+.idea/
 *.iml
 .DS_Store
-Thumbs.db
-*.apk
-*.aab
-*.jks
-*.keystore
-keystore.properties
-.env
-secrets.properties
