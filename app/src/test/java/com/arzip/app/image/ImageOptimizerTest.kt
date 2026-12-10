@@ -24,6 +24,16 @@ class ImageOptimizerTest {
         assertEquals(Pair(1200, 1200), ImageOptimizer.fitWithinBounds(4000, 4000, 1200))
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsTargetSizeBelowSafeMinimum() {
+        ImageOptions(targetSizeBytes = 1024L)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsTargetSizeAboveSafeMaximum() {
+        ImageOptions(targetSizeBytes = 21L * 1024L * 1024L)
+    }
+
     @Test
     fun sampleSizeAvoidsDecodingMuchMoreThanNeeded() {
         assertEquals(2, ImageOptimizer.calculateSampleSize(4032, 3024, 1920))
