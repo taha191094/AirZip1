@@ -20,16 +20,27 @@ internal object SharedUriExtractor {
         }
         intent.data?.let(result::add)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)?.let(result::add)
-            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                ?.forEach(result::add)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let(result::add)
-            @Suppress("DEPRECATION")
-            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.forEach(result::add)
-        }
+        // SEND and SEND_MULTIPLE use different Parcelable shapes under EXTRA_STREAM.
+        // Some third-party apps send an unexpected shape, so one bad extra must not crash startup.
+        runCatching { readSingleUri(intent) }.getOrNull()?.let(result::add)
+        runCatching { readMultipleUris(intent) }.getOrNull()?.forEach(result::add)
+
         return result.toList()
     }
+
+    private fun readSingleUri(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        }
+
+    private fun readMultipleUris(intent: Intent): ArrayList<Uri>? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+        }
 }
