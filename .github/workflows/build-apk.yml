@@ -1,4 +1,4 @@
-name: ArZip Studio 4.0
+name: ArZip Studio 4.1
 
 on:
   push:
@@ -48,7 +48,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ArZip-Studio-4.0.4-debug
+          name: ArZip-Studio-4.1.0-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
@@ -92,7 +92,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          emulator-boot-timeout: 900
+          emulator-boot-timeout: 1200
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -memory 2048 -partition-size 2048
+          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -memory 3072 -partition-size 2048
           script: gradle --no-daemon --stacktrace connectedDebugAndroidTest

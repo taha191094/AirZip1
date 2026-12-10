@@ -41,6 +41,7 @@ import com.arzip.app.archive.CompressionLevel
 import com.arzip.app.image.ImageOptimizer
 import com.arzip.app.image.ImageOptions
 import com.arzip.app.image.ImageOutputFormat
+import com.arzip.app.pdf.PdfOptimizer
 import java.io.IOException
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -81,6 +82,11 @@ class MainActivity : Activity() {
     private lateinit var imageQualitySpinner: Spinner
     private lateinit var imageSizeSpinner: Spinner
     private lateinit var imageFormatSpinner: Spinner
+    private lateinit var pdfPickButton: Button
+    private lateinit var pdfOptimizeButton: Button
+    private lateinit var pdfSummary: TextView
+    private val pdfUris = mutableListOf<Uri>()
+    private var pendingPdfUris: List<Uri> = emptyList()
 
     private var format = ArchiveFormat.ZIP
     private var level = CompressionLevel.BALANCED
@@ -215,6 +221,26 @@ class MainActivity : Activity() {
         }
         body.addView(imagePanel, marginBottom(dp(12)))
 
+        val pdfPanel = panel()
+        pdfPanel.addView(makeText("بهینه‌سازی اسناد PDF", 18f, WHITE, true))
+        pdfPanel.addView(makeText(
+            "بازنویسی ساختار PDF، پاک‌سازی اطلاعات شناسایی سند و نگه‌داری متن و صفحه‌ها؛ فایل اصلی دست‌نخورده می‌ماند.",
+            12f, MUTED, false
+        ), marginTop(dp(7)))
+        pdfPickButton = button(View.generateViewId(), "انتخاب فایل‌های PDF", ACCENT, BG) { pickPdfFiles() }
+        pdfPanel.addView(pdfPickButton, marginTop(dp(12)))
+        pdfSummary = makeText("هنوز سندی انتخاب نشده است.", 12f, MUTED, true)
+        pdfPanel.addView(pdfSummary, marginTop(dp(9)))
+        pdfPanel.addView(makeText(
+            "این روش متن و صفحه‌ها را به تصویر تبدیل نمی‌کند. کاهش حجم تضمین‌شده نیست؛ PDFهای اسکن‌شده یا دارای تصاویر حجیم ممکن است به فشرده‌سازی تصویری جداگانه نیاز داشته باشند. بازنویسی، امضای دیجیتال قبلی را معتبر نگه نمی‌دارد.",
+            11f, WARNING, false
+        ), marginTop(dp(8)))
+        pdfOptimizeButton = button(View.generateViewId(), "پاک‌سازی و بهینه‌سازی PDF", SECONDARY, WHITE) {
+            optimizeSelectedPdfs()
+        }.apply { isEnabled = false }
+        pdfPanel.addView(pdfOptimizeButton, marginTop(dp(12)))
+        body.addView(pdfPanel, marginBottom(dp(12)))
+
         val settings = panel()
         settings.addView(makeText("تنظیمات فشرده‌سازی", 16f, WHITE, true))
         settings.addView(makeText("قالب خروجی", 12f, MUTED, true), marginTop(dp(10)))
@@ -316,6 +342,56 @@ class MainActivity : Activity() {
         ArrayAdapter(this, android.R.layout.simple_spinner_item, items).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
+
+    private fun pickPdfFiles() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        launchPicker(intent, REQ_PDF_FILES)
+    }
+
+    private fun pickPdfDestination() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+        }
+        launchPicker(intent, REQ_PDF_DESTINATION)
+    }
+
+    private fun addPdfFiles(data: Intent) {
+        keepReadPermissions(data)
+        var added = 0
+        selectedUris(data).forEach { uri ->
+            val name = displayName(uri)
+            val mime = contentResolver.getType(uri).orEmpty()
+            if (mime != "application/pdf" && !name.endsWith(".pdf", true)) return@forEach
+            if (pdfUris.size < MAX_PDF_BATCH && uri !in pdfUris) {
+                pdfUris += uri
+                added++
+            }
+        }
+        pdfSummary.text = pdfUris.size.toString() + " سند PDF انتخاب شده است."
+        pdfOptimizeButton.isEnabled = pdfUris.isNotEmpty() && !busy
+        showStatus(
+            if (added > 0) "$added سند PDF اضافه شد."
+            else "سند جدیدی اضافه نشد؛ سقف $MAX_PDF_BATCH فایل یا انتخاب تکراری.",
+            added == 0
+        )
+    }
+
+    private fun optimizeSelectedPdfs() {
+        if (pdfUris.isEmpty()) {
+            showStatus("ابتدا یک یا چند سند PDF انتخاب کن.", true)
+            return
+        }
+        pendingPdfUris = pdfUris.toList()
+        pickPdfDestination()
+    }
 
     private fun pickImageFiles() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -449,6 +525,18 @@ class MainActivity : Activity() {
         }
         when (requestCode) {
             REQ_IMAGE_FILES -> addImageFiles(data)
+            REQ_PDF_FILES -> addPdfFiles(data)
+            REQ_PDF_DESTINATION -> {
+                val folder = data.data
+                val documents = pendingPdfUris
+                pendingPdfUris = emptyList()
+                if (folder == null || documents.isEmpty()) {
+                    showStatus("پوشه مقصد یا اسناد انتخاب‌شده در دسترس نیستند.", true)
+                } else {
+                    keepFolderPermission(folder, data.flags)
+                    optimizePdfsTo(documents, folder)
+                }
+            }
             REQ_IMAGE_DESTINATION -> {
                 val folder = data.data
                 val images = pendingImageUris
@@ -632,6 +720,67 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun optimizePdfsTo(documents: List<Uri>, destination: Uri) {
+        runTask("در حال پاک‌سازی اسناد PDF...") { callback ->
+            val root = DocumentFile.fromTreeUri(this, destination)
+                ?: throw IOException("پوشه مقصد قابل دسترسی نیست.")
+            var completed = 0
+            var failed = 0
+            var inputBytes = 0L
+            var outputBytes = 0L
+            val failureNames = mutableListOf<String>()
+            documents.forEachIndexed { index, uri ->
+                if (Thread.currentThread().isInterrupted) {
+                    throw java.io.InterruptedIOException("عملیات توسط کاربر لغو شد.")
+                }
+                val originalName = displayName(uri)
+                var outputFile: DocumentFile? = null
+                try {
+                    val stem = ArchivePathPolicy.safeFileName(
+                        originalName.substringBeforeLast('.', originalName).ifBlank { "document" }
+                    )
+                    val uniqueName = ArchivePathPolicy.uniqueFileName(stem + "-optimized.pdf") {
+                        root.findFile(it) != null
+                    }
+                    outputFile = root.createFile("application/pdf", uniqueName)
+                        ?: throw IOException("ساخت فایل خروجی ممکن نشد.")
+                    val result = contentResolver.openOutputStream(outputFile.uri, "w")?.use { output ->
+                        PdfOptimizer.optimize(
+                            context = this,
+                            openInput = {
+                                contentResolver.openInputStream(uri)
+                                    ?: throw IOException("خواندن سند $originalName ممکن نیست.")
+                            },
+                            output = output,
+                            tempDirectory = cacheDir
+                        )
+                    } ?: throw IOException("بازکردن فایل مقصد ممکن نشد.")
+                    completed++
+                    displaySize(uri)?.takeIf { it > 0L }?.let { inputBytes += it }
+                    outputBytes += result.outputBytes
+                } catch (error: Exception) {
+                    if (error is java.io.InterruptedIOException || Thread.currentThread().isInterrupted) throw error
+                    outputFile?.delete()
+                    failed++
+                    if (failureNames.size < 4) failureNames += originalName
+                }
+                callback(ArchiveProgress(index + 1, documents.size, originalName, outputBytes))
+            }
+            val delta = inputBytes - outputBytes
+            val report = when {
+                inputBytes <= 0L -> "؛ اندازه ورودی از ارائه‌دهنده قابل‌خواندن نبود"
+                delta > 0L -> "؛ کاهش حجم گزارش‌شده: " + humanSize(delta) +
+                    " (" + (delta.toDouble() * 100.0 / inputBytes).toInt() + "٪)"
+                delta < 0L -> "؛ خروجی " + humanSize(-delta) + " بزرگ‌تر شد"
+                else -> "؛ حجم تقریباً ثابت ماند"
+            }
+            val failures = if (failed > 0) "؛ ناموفق: $failed" +
+                if (failureNames.isNotEmpty()) " (" + failureNames.joinToString("، ") + ")" else "" else ""
+            "اسناد PDF پردازش شدند: $completed از ${documents.size}" + report + failures +
+                "؛ متن و صفحه‌ها حفظ شدند و فایل‌های اصلی تغییر نکردند."
+        }
+    }
+
     private fun compressTo(uri: Uri, input: List<ArchiveSource>, outputFormat: ArchiveFormat, preset: CompressionLevel) {
         runTask("در حال ساخت " + outputFormat.title + "...") { callback ->
             val output = contentResolver.openOutputStream(uri, "w")
@@ -719,6 +868,8 @@ class MainActivity : Activity() {
         imageQualitySpinner.isEnabled = !value
         imageSizeSpinner.isEnabled = !value
         imageFormatSpinner.isEnabled = !value
+        pdfPickButton.isEnabled = !value
+        pdfOptimizeButton.isEnabled = !value && pdfUris.isNotEmpty()
         cancelButton.visibility = if (value) View.VISIBLE else View.GONE
         progress.visibility = if (value) View.VISIBLE else View.GONE
         if (!value) {
@@ -948,6 +1099,9 @@ class MainActivity : Activity() {
         private const val REQ_DESTINATION = 1105
         private const val REQ_IMAGE_FILES = 1106
         private const val REQ_IMAGE_DESTINATION = 1107
+        private const val REQ_PDF_FILES = 1108
+        private const val REQ_PDF_DESTINATION = 1109
+        private const val MAX_PDF_BATCH = 50
         private const val MAX_FOLDER_DEPTH = 48
 
         private val BG = Color.rgb(8, 17, 29)

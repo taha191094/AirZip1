@@ -9,8 +9,8 @@ android {
         applicationId = "com.arzip.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 9
-        versionName = "4.0.4"
+        versionCode = 10
+        versionName = "4.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
@@ -43,6 +43,7 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("org.tukaani:xz:1.12")
     implementation("androidx.exifinterface:exifinterface:1.4.2")
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:core:1.7.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
