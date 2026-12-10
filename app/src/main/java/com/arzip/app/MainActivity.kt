@@ -37,6 +37,9 @@ import com.arzip.app.archive.ArchiveProgress
 import com.arzip.app.archive.ArchiveSink
 import com.arzip.app.archive.ArchiveSource
 import com.arzip.app.archive.CompressionLevel
+import com.arzip.app.image.ImageOptimizer
+import com.arzip.app.image.ImageOptions
+import com.arzip.app.image.ImageOutputFormat
 import java.io.IOException
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -51,6 +54,11 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val sources = mutableListOf<ArchiveSource>()
     private val sourceKeys = LinkedHashSet<String>()
+    private val imageUris = mutableListOf<Uri>()
+    private var pendingImageUris: List<Uri> = emptyList()
+    private var imageQuality = 80
+    private var imageMaxDimension = 1920
+    private var imageOutputFormat = ImageOutputFormat.WEBP
 
     private lateinit var addFiles: Button
     private lateinit var addFolder: Button
@@ -65,6 +73,12 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var progressText: TextView
     private lateinit var progress: ProgressBar
+    private lateinit var imagePickButton: Button
+    private lateinit var imageOptimizeButton: Button
+    private lateinit var imageSummary: TextView
+    private lateinit var imageQualitySpinner: Spinner
+    private lateinit var imageSizeSpinner: Spinner
+    private lateinit var imageFormatSpinner: Spinner
 
     private var format = ArchiveFormat.ZIP
     private var level = CompressionLevel.BALANCED
@@ -139,6 +153,65 @@ class MainActivity : Activity() {
             11f, ACCENT, true
         ), marginTop(dp(10)))
         body.addView(hero, marginBottom(dp(12)))
+
+        // Dedicated image workflow: re-encodes pixels instead of merely archiving the source.
+        val imagePanel = panel()
+        imagePanel.addView(makeText("بهینه‌سازی هوشمند تصاویر", 18f, WHITE, true))
+        imagePanel.addView(makeText(
+            "کاهش حجم واقعی عکس با تغییر اندازه و بازفشرده‌سازی؛ خروجی در پوشه‌ای که خودت انتخاب می‌کنی ذخیره می‌شود.",
+            12f, MUTED, false
+        ), marginTop(dp(7)))
+        imagePickButton = button(View.generateViewId(), "انتخاب چند تصویر", ACCENT, BG) { pickImageFiles() }
+        imagePanel.addView(imagePickButton, marginTop(dp(12)))
+        imageSummary = makeText("هنوز تصویری انتخاب نشده است.", 12f, MUTED, true)
+        imagePanel.addView(imageSummary, marginTop(dp(9)))
+        imagePanel.addView(makeText("کیفیت خروجی", 12f, MUTED, true), marginTop(dp(10)))
+        imageQualitySpinner = Spinner(this).apply {
+            adapter = adapter(listOf("۵۵٪ · حجم کمتر", "۷۰٪ · متعادل", "۸۰٪ · باکیفیت", "۹۰٪ · کیفیت بیشتر", "۹۵٪ · نزدیک به اصل"))
+            setSelection(2)
+        }
+        imagePanel.addView(imageQualitySpinner, marginTop(dp(3)))
+        imagePanel.addView(makeText("حداکثر ضلع تصویر", 12f, MUTED, true), marginTop(dp(8)))
+        imageSizeSpinner = Spinner(this).apply {
+            adapter = adapter(listOf("۱۲۸۰ پیکسل · مناسب وب", "۱۹۲۰ پیکسل · Full HD", "۲۵۶۰ پیکسل · کیفیت بالا", "۳۸۴۰ پیکسل · 4K"))
+            setSelection(1)
+        }
+        imagePanel.addView(imageSizeSpinner, marginTop(dp(3)))
+        imagePanel.addView(makeText("فرمت خروجی", 12f, MUTED, true), marginTop(dp(8)))
+        imageFormatSpinner = Spinner(this).apply {
+            adapter = adapter(listOf("WebP · حجم کمتر", "JPEG · سازگاری گسترده", "PNG · بدون افت کیفیت"))
+            setSelection(0)
+        }
+        imagePanel.addView(imageFormatSpinner, marginTop(dp(3)))
+        imagePanel.addView(makeText(
+            "بازفشرده‌سازی، اطلاعات EXIF از جمله GPS را حذف می‌کند؛ جهت عکس حفظ می‌شود. PNG بدون افت است اما ممکن است کوچک‌تر نشود. GIF متحرک به فریم ثابت تبدیل می‌شود.",
+            11f, WARNING, false
+        ), marginTop(dp(8)))
+        imageOptimizeButton = button(View.generateViewId(), "بهینه‌سازی و ذخیره تصاویر", SECONDARY, WHITE) {
+            optimizeSelectedImages()
+        }.apply { isEnabled = false }
+        imagePanel.addView(imageOptimizeButton, marginTop(dp(12)))
+        imageQualitySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                imageQuality = listOf(55, 70, 80, 90, 95)[position]
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        imageSizeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                imageMaxDimension = listOf(1280, 1920, 2560, 3840)[position]
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        imageFormatSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                imageOutputFormat = listOf(
+                    ImageOutputFormat.WEBP, ImageOutputFormat.JPEG, ImageOutputFormat.PNG
+                )[position]
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        body.addView(imagePanel, marginBottom(dp(12)))
 
         val settings = panel()
         settings.addView(makeText("تنظیمات فشرده‌سازی", 16f, WHITE, true))
@@ -242,6 +315,56 @@ class MainActivity : Activity() {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
 
+    private fun pickImageFiles() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        launchPicker(intent, REQ_IMAGE_FILES)
+    }
+
+    private fun pickImageDestination() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+        }
+        launchPicker(intent, REQ_IMAGE_DESTINATION)
+    }
+
+    private fun optimizeSelectedImages() {
+        if (imageUris.isEmpty()) {
+            showStatus("ابتدا یک یا چند تصویر انتخاب کن.", true)
+            return
+        }
+        pendingImageUris = imageUris.toList()
+        pickImageDestination()
+    }
+
+    private fun addImageFiles(data: Intent) {
+        keepReadPermissions(data)
+        val selected = selectedUris(data)
+        var added = 0
+        selected.forEach { uri ->
+            val mime = contentResolver.getType(uri).orEmpty()
+            if (!mime.startsWith("image/")) return@forEach
+            if (imageUris.size >= 200) return@forEach
+            if (imageUris.none { it == uri }) {
+                imageUris += uri
+                added++
+            }
+        }
+        imageSummary.text = imageUris.size.toString() + " تصویر انتخاب شده است."
+        imageOptimizeButton.isEnabled = imageUris.isNotEmpty() && !busy
+        showStatus(
+            if (added > 0) "$added تصویر اضافه شد." else "تصویر جدیدی اضافه نشد؛ سقف ۲۰۰ فایل یا انتخاب تکراری.",
+            added == 0
+        )
+    }
+
     private fun pickFiles() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -318,10 +441,23 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) {
+            if (requestCode == REQ_IMAGE_DESTINATION) pendingImageUris = emptyList()
             showStatus("انتخاب لغو شد؛ فهرست فعلی حفظ شد.", false)
             return
         }
         when (requestCode) {
+            REQ_IMAGE_FILES -> addImageFiles(data)
+            REQ_IMAGE_DESTINATION -> {
+                val folder = data.data
+                val images = pendingImageUris
+                pendingImageUris = emptyList()
+                if (folder == null || images.isEmpty()) {
+                    showStatus("پوشه مقصد یا تصاویر انتخاب‌شده در دسترس نیستند.", true)
+                } else {
+                    keepFolderPermission(folder, data.flags)
+                    optimizeImagesTo(images, folder)
+                }
+            }
             REQ_FILES -> addFiles(data)
             REQ_FOLDER -> addFolder(data)
             REQ_CREATE -> {
@@ -424,6 +560,76 @@ class MainActivity : Activity() {
         return set.toList()
     }
 
+    private fun optimizeImagesTo(images: List<Uri>, destination: Uri) {
+        val options = ImageOptions(
+            maxDimension = imageMaxDimension,
+            quality = imageQuality,
+            format = imageOutputFormat
+        )
+        runTask("در حال بهینه‌سازی تصاویر...") { callback ->
+            val root = DocumentFile.fromTreeUri(this, destination)
+                ?: throw IOException("پوشه مقصد قابل دسترسی نیست.")
+            var completed = 0
+            var failed = 0
+            var inputBytes = 0L
+            var outputBytes = 0L
+            val failureNames = mutableListOf<String>()
+            images.forEachIndexed { index, uri ->
+                if (Thread.currentThread().isInterrupted) {
+                    throw java.io.InterruptedIOException("عملیات توسط کاربر لغو شد.")
+                }
+                val originalName = displayName(uri)
+                var outputFile: DocumentFile? = null
+                try {
+                    val stem = ArchivePathPolicy.safeFileName(
+                        originalName.substringBeforeLast('.', originalName).ifBlank { "image" }
+                    )
+                    val proposed = stem + "-optimized." + options.format.extension
+                    val uniqueName = ArchivePathPolicy.uniqueFileName(proposed) {
+                        root.findFile(it) != null
+                    }
+                    outputFile = root.createFile(options.format.mimeType, uniqueName)
+                        ?: throw IOException("ساخت فایل خروجی ممکن نشد.")
+                    val result = contentResolver.openOutputStream(outputFile.uri, "w")?.use { output ->
+                        ImageOptimizer.optimize(
+                            openInput = {
+                                contentResolver.openInputStream(uri)
+                                    ?: throw IOException("خواندن تصویر $originalName ممکن نیست.")
+                            },
+                            output = output,
+                            options = options
+                        )
+                    } ?: throw IOException("بازکردن فایل مقصد ممکن نشد.")
+                    completed++
+                    displaySize(uri)?.takeIf { it > 0L }?.let { inputBytes += it }
+                    outputBytes += result.outputBytes
+                } catch (error: Exception) {
+                    if (error is java.io.InterruptedIOException || Thread.currentThread().isInterrupted) throw error
+                    outputFile?.delete()
+                    failed++
+                    if (failureNames.size < 4) failureNames += originalName
+                }
+                callback(ArchiveProgress(index + 1, images.size, originalName, outputBytes))
+            }
+            val sizeReport = if (inputBytes > 0L) {
+                val delta = inputBytes - outputBytes
+                when {
+                    delta > 0L -> "؛ کاهش حجم مجموع: " + humanSize(delta) +
+                        " (" + (delta.toDouble() * 100.0 / inputBytes).toInt() + "٪)"
+                    delta < 0L -> "؛ خروجی " + humanSize(-delta) + " بزرگ‌تر شد"
+                    else -> "؛ حجم مجموع تقریباً ثابت ماند"
+                }
+            } else {
+                "؛ اندازه فایل‌های ورودی از ارائه‌دهنده قابل‌خواندن نبود"
+            }
+            val failures = if (failed > 0) {
+                "؛ ناموفق: $failed" + if (failureNames.isNotEmpty()) " (" + failureNames.joinToString("، ") + ")" else ""
+            } else ""
+            "تصاویر آماده شدند: $completed از ${images.size}" + sizeReport + failures +
+                "؛ فایل‌های اصلی تغییر نکردند."
+        }
+    }
+
     private fun compressTo(uri: Uri, input: List<ArchiveSource>, outputFormat: ArchiveFormat, preset: CompressionLevel) {
         runTask("در حال ساخت " + outputFormat.title + "...") { callback ->
             val output = contentResolver.openOutputStream(uri, "w")
@@ -506,6 +712,11 @@ class MainActivity : Activity() {
         clearButton.isEnabled = !value && sources.isNotEmpty()
         formatSpinner.isEnabled = !value
         levelSpinner.isEnabled = !value
+        imagePickButton.isEnabled = !value
+        imageOptimizeButton.isEnabled = !value && imageUris.isNotEmpty()
+        imageQualitySpinner.isEnabled = !value
+        imageSizeSpinner.isEnabled = !value
+        imageFormatSpinner.isEnabled = !value
         cancelButton.visibility = if (value) View.VISIBLE else View.GONE
         progress.visibility = if (value) View.VISIBLE else View.GONE
         if (!value) {
@@ -733,6 +944,8 @@ class MainActivity : Activity() {
         private const val REQ_CREATE = 1103
         private const val REQ_ARCHIVE = 1104
         private const val REQ_DESTINATION = 1105
+        private const val REQ_IMAGE_FILES = 1106
+        private const val REQ_IMAGE_DESTINATION = 1107
         private const val MAX_FOLDER_DEPTH = 48
 
         private val BG = Color.rgb(8, 17, 29)

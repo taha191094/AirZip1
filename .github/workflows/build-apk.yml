@@ -1,4 +1,4 @@
-name: ArZip Pro 3.0
+name: ArZip Studio 4.0
 
 on:
   push:
@@ -36,13 +36,19 @@ jobs:
         with:
           gradle-version: "8.13"
       - name: Run unit tests, lint and compile instrumentation tests
-        run: gradle --no-daemon --stacktrace clean testDebugUnitTest lintDebug assembleDebugAndroidTest
+        run: |
+          for attempt in 1 2 3; do
+            gradle --no-daemon --stacktrace --max-workers=2 clean testDebugUnitTest lintDebug assembleDebugAndroidTest && exit 0
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "Dependency/build attempt $attempt failed; retrying after a short pause."
+            sleep $((attempt * 15))
+          done
       - name: Build installable APK
         run: gradle --no-daemon --stacktrace assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ArZip-Pro-3.0.0-debug
+          name: ArZip-Studio-4.0.0-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
@@ -50,7 +56,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ArZip-Pro-test-reports
+          name: ArZip-Studio-test-reports
           path: |
             app/build/reports/tests/
             app/build/reports/lint-results-debug.html
