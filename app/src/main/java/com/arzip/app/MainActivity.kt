@@ -188,8 +188,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
         }
-        brand.addView(makeText("آرزیپ پرو", 25f, WHITE, true))
-        brand.addView(makeText("مدیریت حرفه‌ای فایل‌های فشرده", 12f, MUTED, false))
+        brand.addView(makeText("آرزیپ استودیو", 25f, WHITE, true))
+        brand.addView(makeText("فشرده‌سازی و بهینه‌سازی فایل‌ها", 12f, MUTED, false))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(header, marginBottom(dp(16)))
 
