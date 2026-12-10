@@ -46,6 +46,7 @@ import com.arzip.app.image.ImageOutputFormat
 import com.arzip.app.pdf.PdfOptimizer
 import com.arzip.app.media.MediaInfo
 import com.arzip.app.media.MediaCompressionOptions
+import com.arzip.app.media.MediaCompressionPlan
 import com.arzip.app.media.MediaCompressionPlanner
 import com.arzip.app.media.MediaOptimizer
 import com.arzip.app.media.MediaQuality
@@ -110,6 +111,7 @@ class MainActivity : Activity() {
     private lateinit var mediaSummary: TextView
     private lateinit var mediaQualitySpinner: Spinner
     private lateinit var mediaResolutionSpinner: Spinner
+    private lateinit var mediaTargetSizeInput: EditText
     private var mediaUri: Uri? = null
     private var mediaInfo: MediaInfo? = null
     private var mediaQuality = MediaQuality.BALANCED
@@ -311,6 +313,18 @@ class MainActivity : Activity() {
             setSelection(2)
         }
         mediaPanel.addView(mediaResolutionSpinner, marginTop(dp(3)))
+        mediaPanel.addView(makeText("حداکثر حجم خروجی (MB، اختیاری)", 12f, MUTED, true), marginTop(dp(10)))
+        mediaTargetSizeInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+            textSize = 14f
+            setTextColor(WHITE)
+            setHintTextColor(MUTED)
+            hint = "مثلاً ۲۵؛ خالی = بدون محدودیت"
+            background = rounded(SECONDARY, dp(12).toFloat(), STROKE)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        mediaPanel.addView(mediaTargetSizeInput, marginTop(dp(4)))
         mediaResolutionSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 mediaTargetHeight = listOf(0, 1080, 720, 480, 360)[position]
@@ -539,9 +553,25 @@ class MainActivity : Activity() {
     private fun compressMediaTo(destination: Uri) {
         val source = mediaUri ?: return showStatus("فایل ورودی در دسترس نیست.", true)
         val info = mediaInfo ?: return showStatus("مشخصات فایل ورودی در دسترس نیست.", true)
+        val targetText = mediaTargetSizeInput.text.toString().trim()
+        val normalizedTargetText = targetText.map { digit ->
+            when (digit) {
+                in '۰'..'۹' -> ('0'.code + digit.code - '۰'.code).toChar()
+                in '٠'..'٩' -> ('0'.code + digit.code - '٠'.code).toChar()
+                else -> digit
+            }
+        }.joinToString("")
+        val targetMegabytes = if (normalizedTargetText.isBlank()) {
+            null
+        } else {
+            normalizedTargetText.toLongOrNull()?.takeIf { it in 1L..4096L }
+                ?: return showStatus("حجم هدف باید عددی بین ۱ تا ۴۰۹۶ مگابایت باشد.", true)
+        }
+        val targetBytes = targetMegabytes?.times(1024L * 1024L)
         val options = MediaCompressionOptions(
             quality = mediaQuality,
-            targetVideoHeight = if (info.hasVideo) mediaTargetHeight else 0
+            targetVideoHeight = if (info.hasVideo) mediaTargetHeight else 0,
+            targetSizeBytes = targetBytes
         )
         val plan = try {
             MediaCompressionPlanner.create(info, options)
@@ -576,7 +606,7 @@ class MainActivity : Activity() {
                 activeTransformer = null
                 progress.isIndeterminate = true
                 progressText.text = "در حال ذخیره فایل خروجی..."
-                copyMediaOutput(temporary, destination, info, token)
+                copyMediaOutput(temporary, destination, info, token, plan)
             }
 
             override fun onError(
@@ -605,7 +635,12 @@ class MainActivity : Activity() {
             val estimated = if (plan.videoBitrateEstimated) {
                 "؛ نرخ بیت ویدئو تخمینی است"
             } else ""
-            showStatus("پردازش رسانه آغاز شد$estimated.", false)
+            val targetNotice = when {
+                plan.targetSizeBytes == null -> ""
+                plan.targetSizeFeasible == false -> "؛ حجم هدف ممکن است با توجه به مدت یا حداقل نرخ بیت قابل دستیابی نباشد"
+                else -> "؛ نرخ بیت بر اساس حجم هدف تخمین زده شد"
+            }
+            showStatus("پردازش رسانه آغاز شد$estimated$targetNotice.", false)
         } catch (error: Exception) {
             activeTransformer = null
             stopMediaProgress()
@@ -652,7 +687,8 @@ class MainActivity : Activity() {
         temporary: File,
         destination: Uri,
         info: MediaInfo,
-        token: Long
+        token: Long,
+        plan: MediaCompressionPlan
     ) {
         setBusy(true, "در حال ذخیره خروجی رسانه...")
         activeTask = worker.submit {
@@ -694,10 +730,17 @@ class MainActivity : Activity() {
                         copiedBytes > original -> "خروجی ${humanSize(copiedBytes - original)} بزرگ‌تر شد؛ کیفیت یا وضوح کمتر را انتخاب کن."
                         else -> "حجم خروجی تقریباً برابر ورودی است."
                     }
+                    val targetReport = plan.targetSizeBytes?.let { target ->
+                        when {
+                            copiedBytes <= target -> "؛ حجم هدف رعایت شد"
+                            plan.targetSizeFeasible == false -> "؛ حجم هدف با حداقل نرخ بیت امن قابل دستیابی نبود"
+                            else -> "؛ خروجی از حجم هدف تقریبی ${humanSize(target)} بیشتر شد"
+                        }
+                    } ?: ""
                     mediaSummary.text = buildMediaSummary(
                         displayName(destination),
                         info.copy(sourceBytes = copiedBytes)
-                    ) + "\n" + report
+                    ) + "\n" + report + targetReport
                     showStatus("پردازش کامل شد؛ فایل اصلی دست‌نخورده باقی ماند.", false)
                 }
             } catch (error: Exception) {
@@ -1314,6 +1357,7 @@ class MainActivity : Activity() {
         mediaCompressButton.isEnabled = !value && mediaInfo != null
         mediaQualitySpinner.isEnabled = !value
         mediaResolutionSpinner.isEnabled = !value && mediaInfo?.hasVideo == true
+        mediaTargetSizeInput.isEnabled = !value
         imageQualitySpinner.isEnabled = !value
         imageTargetSizeInput.isEnabled = !value
         imageSizeSpinner.isEnabled = !value
