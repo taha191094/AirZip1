@@ -1448,7 +1448,11 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         uiDestroyed = true
-        if (isFinishing) worker.shutdownNow()
+        // Every Activity instance owns this executor. Configuration changes also
+        // destroy the old instance, so always stop its worker to avoid leaking it.
+        activeTask?.cancel(true)
+        activeTask = null
+        worker.shutdownNow()
         mediaOperationToken++
         stopMediaProgress()
         try { activeTransformer?.cancel() } catch (_: Exception) { }
