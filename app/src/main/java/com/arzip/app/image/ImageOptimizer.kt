@@ -182,7 +182,7 @@ object ImageOptimizer {
     ): TargetEncoding {
         var current = source
         try {
-            repeat(8) {
+            for (attempt in 0 until 8) {
                 checkCancelled()
                 val candidate = if (options.format == ImageOutputFormat.PNG) {
                     encodeBounded(current, options.format, 100, targetBytes)?.let {
@@ -195,7 +195,7 @@ object ImageOptimizer {
 
                 val nextWidth = (current.width * 0.85f).roundToInt().coerceAtLeast(160)
                 val nextHeight = (current.height * 0.85f).roundToInt().coerceAtLeast(160)
-                if (nextWidth >= current.width && nextHeight >= current.height) return@repeat
+                if (nextWidth >= current.width && nextHeight >= current.height) break
                 val scaled = current.scale(nextWidth, nextHeight, filter = true)
                 if (current !== source) current.recycle()
                 current = scaled
@@ -210,6 +210,9 @@ object ImageOptimizer {
                 achieved = fallbackBytes.size.toLong() <= targetBytes,
                 quality = if (options.format == ImageOutputFormat.PNG) null else fallbackQuality
             )
+        } catch (error: OutOfMemoryError) {
+            if (current !== source && !current.isRecycled) current.recycle()
+            throw error
         } catch (error: Exception) {
             if (current !== source && !current.isRecycled) current.recycle()
             throw error
