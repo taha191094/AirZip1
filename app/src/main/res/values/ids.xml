@@ -9,4 +9,5 @@
     <item name="level_spinner" type="id" />
     <item name="progress_bar" type="id" />
     <item name="status_text" type="id" />
+    <item name="source_summary" type="id" />
 </resources>
