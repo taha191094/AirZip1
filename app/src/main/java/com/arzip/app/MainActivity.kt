@@ -94,6 +94,7 @@ class MainActivity : Activity() {
     private var pendingArchive: Uri? = null
     private var activeTask: Future<*>? = null
     private var busy = false
+    private var uiDestroyed = false
 
     private val formats = listOf(
         ArchiveFormat.ZIP, ArchiveFormat.SEVEN_Z, ArchiveFormat.TAR,
@@ -107,6 +108,19 @@ class MainActivity : Activity() {
         buildUi()
         refreshSources()
         showStatus("آماده‌ایم؛ فایل یا پوشه اضافه کن.", false)
+        handleIncomingShare(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShare(intent)
+    }
+
+    private fun handleIncomingShare(incoming: Intent?) {
+        when (incoming?.action) {
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> addFiles(incoming)
+        }
     }
 
     private fun buildUi() {
@@ -291,7 +305,9 @@ class MainActivity : Activity() {
         pickRow.addView(addFiles, LinearParams(0, dp(52), 1f).apply { marginEnd = dp(5) })
         pickRow.addView(addFolder, LinearParams(0, dp(52), 1f).apply { marginStart = dp(5) })
         sourcePanel.addView(pickRow, marginTop(dp(12)))
-        summary = makeText("هنوز ورودی‌ای انتخاب نشده است.", 12f, MUTED, true)
+        summary = makeText("هنوز ورودی‌ای انتخاب نشده است.", 12f, MUTED, true).apply {
+            id = R.id.source_summary
+        }
         sourcePanel.addView(summary, marginTop(dp(12)))
         fileList = makeText("", 11f, MUTED, false).apply { setLineSpacing(dp(3).toFloat(), 1f) }
         sourcePanel.addView(fileList, marginTop(dp(7)))
@@ -642,14 +658,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun selectedUris(data: Intent): List<Uri> {
-        val set = linkedSetOf<Uri>()
-        data.clipData?.let { clip ->
-            for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(set::add)
-        }
-        data.data?.let(set::add)
-        return set.toList()
-    }
+    private fun selectedUris(data: Intent): List<Uri> =
+        SharedUriExtractor.extract(data)
 
     private fun optimizeImagesTo(images: List<Uri>, destination: Uri) {
         val options = ImageOptions(
@@ -811,13 +821,19 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun postToActiveActivity(action: () -> Unit) {
+        main.post {
+            if (!uiDestroyed && !isFinishing && !isDestroyed) action()
+        }
+    }
+
     private fun runTask(message: String, operation: ((ArchiveProgress) -> Unit) -> String) {
         if (busy) return
         setBusy(true, message)
         activeTask = worker.submit {
             try {
                 val result = operation { updateProgress(it) }
-                main.post {
+                postToActiveActivity {
                     activeTask = null
                     setBusy(false, result, false)
                     progress.progress = 100
@@ -831,7 +847,7 @@ class MainActivity : Activity() {
                     error is java.util.zip.ZipException -> "فایل ZIP خراب یا ناقص است."
                     else -> error.localizedMessage ?: "خطای نامشخص."
                 }
-                main.post {
+                postToActiveActivity {
                     activeTask = null
                     setBusy(false, messageText, !cancelled)
                 }
@@ -840,7 +856,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateProgress(item: ArchiveProgress) {
-        main.post {
+        postToActiveActivity {
             progress.visibility = View.VISIBLE
             if (item.totalEntries > 0) {
                 progress.isIndeterminate = false
@@ -1039,6 +1055,7 @@ class MainActivity : Activity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
+        uiDestroyed = true
         if (isFinishing) worker.shutdownNow()
         super.onDestroy()
     }
