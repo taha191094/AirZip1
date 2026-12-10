@@ -49,20 +49,41 @@ enum class MediaQuality(
 data class MediaCompressionOptions(
     val quality: MediaQuality = MediaQuality.BALANCED,
     /** 0 keeps the source height; otherwise the requested height is only a maximum. */
-    val targetVideoHeight: Int = 720
-)
+    val targetVideoHeight: Int = 720,
+    /** Optional approximate maximum output size. The final size depends on device codecs. */
+    val targetSizeBytes: Long? = null
+) {
+    init {
+        require(targetVideoHeight >= 0) { "ارتفاع خروجی نمی‌تواند منفی باشد." }
+        require(targetSizeBytes == null || targetSizeBytes in MIN_TARGET_SIZE_BYTES..MAX_TARGET_SIZE_BYTES) {
+            "حجم هدف رسانه باید بین ۱ مگابایت تا ۴ گیگابایت باشد."
+        }
+    }
+
+    companion object {
+        const val MIN_TARGET_SIZE_BYTES = 1L * 1024L * 1024L
+        const val MAX_TARGET_SIZE_BYTES = 4L * 1024L * 1024L * 1024L
+    }
+}
 
 data class MediaCompressionPlan(
     val outputVideoHeight: Int,
     val targetVideoBitrateBps: Int?,
     val targetAudioBitrateBps: Int?,
-    val videoBitrateEstimated: Boolean
+    val videoBitrateEstimated: Boolean,
+    val targetSizeBytes: Long? = null,
+    /** False when duration/bitrate limits make the requested size unrealistic. */
+    val targetSizeFeasible: Boolean? = null,
+    val targetTotalBitrateBps: Int? = null
 )
 
 object MediaCompressionPlanner {
+    private const val MIN_VIDEO_BITRATE_BPS = 64_000
+    private const val MIN_AUDIO_BITRATE_BPS = 32_000
+    private const val MAX_TOTAL_BITRATE_BPS = 100_000_000
+
     fun create(info: MediaInfo, options: MediaCompressionOptions): MediaCompressionPlan {
         require(info.isValid) { "فایل انتخاب‌شده دارای مسیر صوتی یا تصویری قابل‌پردازش نیست." }
-        require(options.targetVideoHeight >= 0) { "ارتفاع خروجی نمی‌تواند منفی باشد." }
 
         val outputHeight = if (!info.hasVideo || info.videoHeight <= 0) {
             0
@@ -73,36 +94,82 @@ object MediaCompressionPlanner {
         }
 
         val estimated = info.hasVideo && info.videoBitrateBps <= 0
-        val videoBitrate = if (!info.hasVideo) {
+        val sourceVideoBitrate = if (!info.hasVideo) {
             null
         } else {
-            val sourceBitrate = info.videoBitrateBps.takeIf { it > 0 }
+            val source = info.videoBitrateBps.takeIf { it > 0 }
                 ?: estimateVideoBitrate(info.videoWidth, info.videoHeight)
             val heightRatio = if (info.videoHeight > 0 && outputHeight > 0) {
                 outputHeight.toDouble() / info.videoHeight.toDouble()
             } else {
                 1.0
             }
-            val scaleRatio = heightRatio * heightRatio
-            val requested = (sourceBitrate * options.quality.videoBitrateRatio * scaleRatio)
+            val requested = (source * options.quality.videoBitrateRatio * heightRatio * heightRatio)
                 .roundToInt()
-            // Never request a larger video bitrate than the measured or estimated source bitrate.
-            min(sourceBitrate, max(64_000, requested))
+            min(source, max(MIN_VIDEO_BITRATE_BPS, requested))
         }
 
-        val audioBitrate = if (!info.hasAudio) {
+        val sourceAudioBitrate = if (!info.hasAudio) {
             null
         } else {
-            val sourceBitrate = info.audioBitrateBps.takeIf { it > 0 }
+            val source = info.audioBitrateBps.takeIf { it > 0 }
                 ?: options.quality.maximumAudioBitrateBps
-            min(sourceBitrate, options.quality.maximumAudioBitrateBps).coerceAtLeast(32_000)
+            min(source, options.quality.maximumAudioBitrateBps).coerceAtLeast(MIN_AUDIO_BITRATE_BPS)
+        }
+
+        var videoBitrate = sourceVideoBitrate
+        var audioBitrate = sourceAudioBitrate
+        var totalTargetBitrate: Int? = null
+        var targetFeasible: Boolean? = null
+
+        options.targetSizeBytes?.let { targetBytes ->
+            if (info.durationMs <= 0L) {
+                targetFeasible = false
+            } else {
+                val totalBudget = (targetBytes.toDouble() * 8_000.0 / info.durationMs.toDouble())
+                    .toLong()
+                    .coerceIn(1L, MAX_TOTAL_BITRATE_BPS.toLong())
+                    .toInt()
+                totalTargetBitrate = totalBudget
+                val muxOverhead = max(4_000, (totalBudget * 0.03f).roundToInt())
+
+                if (info.hasVideo) {
+                    val audioBudget = if (info.hasAudio) {
+                        min(sourceAudioBitrate ?: MIN_AUDIO_BITRATE_BPS,
+                            max(MIN_AUDIO_BITRATE_BPS, (totalBudget * 0.15f).roundToInt()))
+                    } else 0
+                    val videoBudget = totalBudget - muxOverhead - audioBudget
+                    targetFeasible = videoBudget >= MIN_VIDEO_BITRATE_BPS &&
+                        (!info.hasAudio || audioBudget >= MIN_AUDIO_BITRATE_BPS)
+                    videoBitrate = min(
+                        sourceVideoBitrate ?: MIN_VIDEO_BITRATE_BPS,
+                        max(MIN_VIDEO_BITRATE_BPS, videoBudget)
+                    )
+                    if (info.hasAudio) {
+                        audioBitrate = min(
+                            sourceAudioBitrate ?: MIN_AUDIO_BITRATE_BPS,
+                            max(MIN_AUDIO_BITRATE_BPS, audioBudget)
+                        )
+                    }
+                } else {
+                    val audioBudget = totalBudget - muxOverhead
+                    targetFeasible = audioBudget >= MIN_AUDIO_BITRATE_BPS
+                    audioBitrate = min(
+                        sourceAudioBitrate ?: MIN_AUDIO_BITRATE_BPS,
+                        max(MIN_AUDIO_BITRATE_BPS, audioBudget)
+                    )
+                }
+            }
         }
 
         return MediaCompressionPlan(
             outputVideoHeight = outputHeight,
             targetVideoBitrateBps = videoBitrate,
             targetAudioBitrateBps = audioBitrate,
-            videoBitrateEstimated = estimated
+            videoBitrateEstimated = estimated,
+            targetSizeBytes = options.targetSizeBytes,
+            targetSizeFeasible = targetFeasible,
+            targetTotalBitrateBps = totalTargetBitrate
         )
     }
 
