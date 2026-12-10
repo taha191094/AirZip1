@@ -38,12 +38,16 @@ android {
     }
 }
 dependencies {
-    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.documentfile:documentfile:1.1.0")
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("org.tukaani:xz:1.12")
     implementation("androidx.exifinterface:exifinterface:1.4.2")
-    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    // The app rewrites PDFs but does not create or validate CMS/X.509 signatures.
+    // Keep PDFBox's crypto primitives, but omit the optional PKI helper jar whose unused TLS trust managers trigger Lint.
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0") {
+        exclude(group = "org.bouncycastle", module = "bcpkix-jdk15to18")
+    }
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")
     implementation("androidx.media3:media3-common:1.11.1")
