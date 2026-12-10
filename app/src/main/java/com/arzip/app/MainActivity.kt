@@ -42,7 +42,21 @@ import com.arzip.app.image.ImageOptimizer
 import com.arzip.app.image.ImageOptions
 import com.arzip.app.image.ImageOutputFormat
 import com.arzip.app.pdf.PdfOptimizer
+import com.arzip.app.media.MediaInfo
+import com.arzip.app.media.MediaCompressionOptions
+import com.arzip.app.media.MediaCompressionPlanner
+import com.arzip.app.media.MediaOptimizer
+import com.arzip.app.media.MediaQuality
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -52,6 +66,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 @SuppressLint("SetTextI18n")
+@OptIn(UnstableApi::class)
 class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -87,6 +102,20 @@ class MainActivity : Activity() {
     private lateinit var pdfSummary: TextView
     private val pdfUris = mutableListOf<Uri>()
     private var pendingPdfUris: List<Uri> = emptyList()
+    private lateinit var mediaPickButton: Button
+    private lateinit var mediaCompressButton: Button
+    private lateinit var mediaSummary: TextView
+    private lateinit var mediaQualitySpinner: Spinner
+    private lateinit var mediaResolutionSpinner: Spinner
+    private var mediaUri: Uri? = null
+    private var mediaInfo: MediaInfo? = null
+    private var mediaQuality = MediaQuality.BALANCED
+    private var mediaTargetHeight = 720
+    private var activeTransformer: Transformer? = null
+    private var mediaProgressRunnable: Runnable? = null
+    private var mediaTempFile: File? = null
+    private var mediaOutputUri: Uri? = null
+    private var mediaOperationToken = 0L
 
     private var format = ArchiveFormat.ZIP
     private var level = CompressionLevel.BALANCED
@@ -235,6 +264,54 @@ class MainActivity : Activity() {
         }
         body.addView(imagePanel, marginBottom(dp(12)))
 
+        val mediaPanel = panel()
+        mediaPanel.addView(makeText("فشرده‌سازی واقعی ویدئو و صدا", 18f, WHITE, true))
+        mediaPanel.addView(makeText(
+            "بازکدگذاری روی همین گوشی؛ تبدیل ویدئو به MP4 و فایل صوتی به M4A، با انتخاب کیفیت و وضوح خروجی.",
+            12f, MUTED, false
+        ), marginTop(dp(7)))
+        mediaPickButton = button(View.generateViewId(), "انتخاب فایل صوتی یا ویدئویی", ACCENT, BG) {
+            pickMediaFile()
+        }
+        mediaPanel.addView(mediaPickButton, marginTop(dp(12)))
+        mediaSummary = makeText("هنوز فایل رسانه‌ای انتخاب نشده است.", 12f, MUTED, true)
+        mediaPanel.addView(mediaSummary, marginTop(dp(9)))
+        mediaPanel.addView(makeText("کیفیت خروجی", 12f, MUTED, true), marginTop(dp(10)))
+        mediaQualitySpinner = Spinner(this).apply {
+            adapter = adapter(listOf("کم‌حجم", "متعادل", "کیفیت بالا"))
+            setSelection(1)
+        }
+        mediaPanel.addView(mediaQualitySpinner, marginTop(dp(3)))
+        mediaQualitySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                mediaQuality = listOf(
+                    MediaQuality.SMALL, MediaQuality.BALANCED, MediaQuality.HIGH
+                )[position]
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        mediaPanel.addView(makeText("حداکثر ارتفاع ویدئو", 12f, MUTED, true), marginTop(dp(8)))
+        mediaResolutionSpinner = Spinner(this).apply {
+            adapter = adapter(listOf("حفظ وضوح اصلی", "1080p", "720p", "480p", "360p"))
+            setSelection(2)
+        }
+        mediaPanel.addView(mediaResolutionSpinner, marginTop(dp(3)))
+        mediaResolutionSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                mediaTargetHeight = listOf(0, 1080, 720, 480, 360)[position]
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        mediaPanel.addView(makeText(
+            "برای فایل صوتی فقط نرخ بیت صدا تنظیم می‌شود. هیچ فایل اصلی حذف یا بازنویسی نمی‌شود؛ خروجی جداگانه ذخیره می‌شود.",
+            11f, WARNING, false
+        ), marginTop(dp(8)))
+        mediaCompressButton = button(View.generateViewId(), "فشرده‌سازی و ذخیره رسانه", SECONDARY, WHITE) {
+            prepareMediaDestination()
+        }.apply { isEnabled = false }
+        mediaPanel.addView(mediaCompressButton, marginTop(dp(12)))
+        body.addView(mediaPanel, marginBottom(dp(12)))
+
         val pdfPanel = panel()
         pdfPanel.addView(makeText("بهینه‌سازی اسناد PDF", 18f, WHITE, true))
         pdfPanel.addView(makeText(
@@ -322,8 +399,7 @@ class MainActivity : Activity() {
         extractButton = button(R.id.action_extract, "استخراج فایل فشرده", SECONDARY, WHITE) { pickArchive() }
         actions.addView(extractButton, marginTop(dp(8)))
         cancelButton = button(R.id.action_cancel, "لغو عملیات", Color.rgb(82, 43, 52), WHITE) {
-            activeTask?.cancel(true)
-            showStatus("درخواست لغو ارسال شد؛ عملیات در نقطه امن متوقف می‌شود.", false)
+            cancelActiveOperation()
         }.apply { visibility = View.GONE }
         actions.addView(cancelButton, marginTop(dp(8)))
         body.addView(actions, marginBottom(dp(12)))
@@ -358,6 +434,308 @@ class MainActivity : Activity() {
         ArrayAdapter(this, android.R.layout.simple_spinner_item, items).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
+
+    private fun pickMediaFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "audio/*"))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        launchPicker(intent, REQ_MEDIA_FILE)
+    }
+
+    private fun addMediaFile(data: Intent) {
+        keepReadPermissions(data)
+        val uri = selectedUris(data).firstOrNull()
+        if (uri == null) {
+            showStatus("فایل رسانه‌ای انتخاب نشد.", true)
+            return
+        }
+
+        val token = ++mediaOperationToken
+        mediaUri = uri
+        mediaInfo = null
+        mediaSummary.text = "در حال بررسی مشخصات فایل..."
+        mediaCompressButton.isEnabled = false
+        setBusy(true, "در حال بررسی رسانه...")
+        activeTask = worker.submit {
+            try {
+                val inspected = MediaOptimizer.inspect(this, uri)
+                val sourceBytes = displaySize(uri) ?: inspected.sourceBytes
+                val info = inspected.copy(sourceBytes = sourceBytes)
+                val name = displayName(uri)
+                postToActiveActivity {
+                    if (token != mediaOperationToken) return@postToActiveActivity
+                    activeTask = null
+                    mediaInfo = info
+                    mediaSummary.text = buildMediaSummary(name, info)
+                    mediaCompressButton.isEnabled = true
+                    mediaResolutionSpinner.isEnabled = info.hasVideo
+                    setBusy(false, "رسانه آماده فشرده‌سازی است.")
+                }
+            } catch (error: Exception) {
+                postToActiveActivity {
+                    if (token != mediaOperationToken) return@postToActiveActivity
+                    activeTask = null
+                    mediaInfo = null
+                    mediaSummary.text = "بررسی این فایل ممکن نشد."
+                    setBusy(false, error.localizedMessage ?: "فایل صوتی یا ویدئویی معتبر نیست.", true)
+                }
+            }
+        }
+    }
+
+    private fun buildMediaSummary(name: String, info: MediaInfo): String {
+        val type = when {
+            info.hasVideo && info.hasAudio -> "ویدئو همراه صدا"
+            info.hasVideo -> "ویدئو بدون صدا"
+            else -> "فایل صوتی"
+        }
+        val dimensions = if (info.hasVideo && info.videoWidth > 0 && info.videoHeight > 0) {
+            " · ${info.videoWidth}×${info.videoHeight}"
+        } else ""
+        val duration = if (info.durationMs > 0L) " · ${humanDuration(info.durationMs)}" else ""
+        val size = if (info.sourceBytes > 0L) " · ${humanSize(info.sourceBytes)}" else ""
+        return "$name\n$type$dimensions$duration$size"
+    }
+
+    private fun prepareMediaDestination() {
+        val uri = mediaUri
+        val info = mediaInfo
+        if (uri == null || info == null) {
+            showStatus("ابتدا یک فایل صوتی یا ویدئویی انتخاب کن.", true)
+            return
+        }
+        val originalName = displayName(uri)
+        val extension = if (info.hasVideo) "mp4" else "m4a"
+        val outputMime = if (info.hasVideo) "video/mp4" else "audio/mp4"
+        val stem = ArchivePathPolicy.safeFileName(
+            originalName.substringBeforeLast('.', originalName).ifBlank { "media" }
+        )
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = outputMime
+            putExtra(Intent.EXTRA_TITLE, "$stem-compressed.$extension")
+        }
+        launchPicker(intent, REQ_MEDIA_OUTPUT)
+    }
+
+    private fun compressMediaTo(destination: Uri) {
+        val source = mediaUri ?: return showStatus("فایل ورودی در دسترس نیست.", true)
+        val info = mediaInfo ?: return showStatus("مشخصات فایل ورودی در دسترس نیست.", true)
+        val options = MediaCompressionOptions(
+            quality = mediaQuality,
+            targetVideoHeight = if (info.hasVideo) mediaTargetHeight else 0
+        )
+        val plan = try {
+            MediaCompressionPlanner.create(info, options)
+        } catch (error: Exception) {
+            showStatus(error.localizedMessage ?: "تنظیمات فشرده‌سازی معتبر نیست.", true)
+            return
+        }
+
+        val extension = if (info.hasVideo) ".mp4" else ".m4a"
+        val temporary = try {
+            File.createTempFile("arzip-media-", extension, cacheDir)
+        } catch (error: Exception) {
+            deleteCreatedDocument(destination)
+            showStatus("ساخت فضای موقت برای پردازش ممکن نشد.", true)
+            return
+        }
+
+        val token = ++mediaOperationToken
+        mediaTempFile = temporary
+        mediaOutputUri = destination
+        setBusy(true, "در حال آماده‌سازی موتور رسانه...")
+        progress.isIndeterminate = true
+        progressText.text = "در حال شروع پردازش..."
+
+        val listener = object : Transformer.Listener {
+            override fun onCompleted(composition: androidx.media3.transformer.Composition, result: ExportResult) {
+                if (token != mediaOperationToken || uiDestroyed) {
+                    temporary.delete()
+                    return
+                }
+                stopMediaProgress()
+                activeTransformer = null
+                progress.isIndeterminate = true
+                progressText.text = "در حال ذخیره فایل خروجی..."
+                copyMediaOutput(temporary, destination, info, token)
+            }
+
+            override fun onError(
+                composition: androidx.media3.transformer.Composition,
+                result: ExportResult,
+                exception: ExportException
+            ) {
+                if (token != mediaOperationToken) return
+                stopMediaProgress()
+                activeTransformer = null
+                temporary.delete()
+                mediaTempFile = null
+                mediaOutputUri = null
+                deleteCreatedDocument(destination)
+                setBusy(false, "فشرده‌سازی رسانه انجام نشد: " +
+                    (exception.localizedMessage ?: "کدک یا قالب این فایل پشتیبانی نشد."), true)
+            }
+        }
+
+        try {
+            val transformer = MediaOptimizer.createTransformer(this, info, plan, listener)
+            activeTransformer = transformer
+            val editedItem = MediaOptimizer.createEditedMediaItem(source, info, plan)
+            transformer.start(editedItem, temporary.absolutePath)
+            startMediaProgress(transformer, token)
+            val estimated = if (plan.videoBitrateEstimated) {
+                "؛ نرخ بیت ویدئو تخمینی است"
+            } else ""
+            showStatus("پردازش رسانه آغاز شد$estimated.", false)
+        } catch (error: Exception) {
+            activeTransformer = null
+            stopMediaProgress()
+            temporary.delete()
+            mediaTempFile = null
+            mediaOutputUri = null
+            deleteCreatedDocument(destination)
+            setBusy(false, error.localizedMessage ?: "شروع موتور فشرده‌سازی ممکن نشد.", true)
+        }
+    }
+
+    private fun startMediaProgress(transformer: Transformer, token: Long) {
+        stopMediaProgress()
+        val holder = ProgressHolder()
+        val runnable = object : Runnable {
+            override fun run() {
+                if (token != mediaOperationToken || activeTransformer !== transformer || uiDestroyed) return
+                try {
+                    val state = transformer.getProgress(holder)
+                    if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                        progress.isIndeterminate = false
+                        progress.progress = holder.progress.coerceIn(0, 100)
+                        progressText.text = holder.progress.coerceIn(0, 100).toString() + "٪"
+                    } else if (state == Transformer.PROGRESS_STATE_UNAVAILABLE) {
+                        progress.isIndeterminate = true
+                        progressText.text = "در حال پردازش رسانه..."
+                    }
+                } catch (_: IllegalStateException) {
+                    progress.isIndeterminate = true
+                }
+                main.postDelayed(this, 500L)
+            }
+        }
+        mediaProgressRunnable = runnable
+        main.post(runnable)
+    }
+
+    private fun stopMediaProgress() {
+        mediaProgressRunnable?.let(main::removeCallbacks)
+        mediaProgressRunnable = null
+    }
+
+    private fun copyMediaOutput(
+        temporary: File,
+        destination: Uri,
+        info: MediaInfo,
+        token: Long
+    ) {
+        setBusy(true, "در حال ذخیره خروجی رسانه...")
+        activeTask = worker.submit {
+            var copiedBytes = 0L
+            try {
+                FileInputStream(temporary).use { input ->
+                    val output = contentResolver.openOutputStream(destination, "w")
+                        ?: throw IOException("باز کردن فایل مقصد ممکن نشد.")
+                    output.use { target ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            if (Thread.currentThread().isInterrupted) {
+                                throw InterruptedIOException("ذخیره خروجی لغو شد.")
+                            }
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (count == 0) continue
+                            target.write(buffer, 0, count)
+                            copiedBytes += count.toLong()
+                        }
+                        target.flush()
+                    }
+                }
+                temporary.delete()
+                postToActiveActivity {
+                    if (token != mediaOperationToken) return@postToActiveActivity
+                    activeTask = null
+                    mediaTempFile = null
+                    mediaOutputUri = null
+                    setBusy(false, "فایل رسانه با موفقیت ذخیره شد.")
+                    val original = info.sourceBytes
+                    val report = when {
+                        original <= 0L -> "خروجی: ${humanSize(copiedBytes)}"
+                        copiedBytes < original -> {
+                            val saved = original - copiedBytes
+                            val percent = saved.toDouble() * 100.0 / original.toDouble()
+                            "کاهش حجم: ${humanSize(saved)} ( ${percent.toInt()}٪ )"
+                        }
+                        copiedBytes > original -> "خروجی ${humanSize(copiedBytes - original)} بزرگ‌تر شد؛ کیفیت یا وضوح کمتر را انتخاب کن."
+                        else -> "حجم خروجی تقریباً برابر ورودی است."
+                    }
+                    mediaSummary.text = buildMediaSummary(
+                        displayName(destination),
+                        info.copy(sourceBytes = copiedBytes)
+                    ) + "\n" + report
+                    showStatus("پردازش کامل شد؛ فایل اصلی دست‌نخورده باقی ماند.", false)
+                }
+            } catch (error: Exception) {
+                temporary.delete()
+                deleteCreatedDocument(destination)
+                postToActiveActivity {
+                    if (token != mediaOperationToken) return@postToActiveActivity
+                    activeTask = null
+                    mediaTempFile = null
+                    mediaOutputUri = null
+                    setBusy(false, error.localizedMessage ?: "ذخیره خروجی رسانه ناموفق بود.", true)
+                }
+            }
+        }
+    }
+
+    private fun cancelActiveOperation() {
+        mediaOperationToken++
+        stopMediaProgress()
+        try {
+            activeTransformer?.cancel()
+        } catch (_: Exception) {
+            // The Transformer may already have completed or been released.
+        }
+        activeTransformer = null
+        mediaTempFile?.delete()
+        mediaTempFile = null
+        mediaOutputUri?.let(::deleteCreatedDocument)
+        mediaOutputUri = null
+        activeTask?.cancel(true)
+        activeTask = null
+        setBusy(false, "عملیات لغو شد؛ فایل اصلی تغییر نکرد.")
+    }
+
+    private fun deleteCreatedDocument(uri: Uri) {
+        try {
+            DocumentsContract.deleteDocument(contentResolver, uri)
+        } catch (_: Exception) {
+            try { DocumentFile.fromSingleUri(this, uri)?.delete() } catch (_: Exception) { }
+        }
+    }
+
+    private fun humanDuration(durationMs: Long): String {
+        val totalSeconds = durationMs.coerceAtLeast(0L) / 1_000L
+        val hours = totalSeconds / 3_600L
+        val minutes = (totalSeconds % 3_600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%d:%02d", minutes, seconds)
+        }
+    }
 
     private fun pickPdfFiles() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -541,6 +919,16 @@ class MainActivity : Activity() {
             return
         }
         when (requestCode) {
+            REQ_MEDIA_FILE -> addMediaFile(data)
+            REQ_MEDIA_OUTPUT -> {
+                val destination = data.data
+                if (destination == null) {
+                    showStatus("محل ذخیره فایل رسانه‌ای مشخص نشد.", true)
+                } else {
+                    keepFolderPermission(destination, data.flags)
+                    compressMediaTo(destination)
+                }
+            }
             REQ_IMAGE_FILES -> addImageFiles(data)
             REQ_PDF_FILES -> addPdfFiles(data)
             REQ_PDF_DESTINATION -> {
@@ -882,6 +1270,10 @@ class MainActivity : Activity() {
         levelSpinner.isEnabled = !value
         imagePickButton.isEnabled = !value
         imageOptimizeButton.isEnabled = !value && imageUris.isNotEmpty()
+        mediaPickButton.isEnabled = !value
+        mediaCompressButton.isEnabled = !value && mediaInfo != null
+        mediaQualitySpinner.isEnabled = !value
+        mediaResolutionSpinner.isEnabled = !value && mediaInfo?.hasVideo == true
         imageQualitySpinner.isEnabled = !value
         imageSizeSpinner.isEnabled = !value
         imageFormatSpinner.isEnabled = !value
@@ -1057,6 +1449,14 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         uiDestroyed = true
         if (isFinishing) worker.shutdownNow()
+        mediaOperationToken++
+        stopMediaProgress()
+        try { activeTransformer?.cancel() } catch (_: Exception) { }
+        activeTransformer = null
+        mediaTempFile?.delete()
+        mediaTempFile = null
+        mediaOutputUri?.let(::deleteCreatedDocument)
+        mediaOutputUri = null
         super.onDestroy()
     }
 
@@ -1119,6 +1519,8 @@ class MainActivity : Activity() {
         private const val REQ_IMAGE_DESTINATION = 1107
         private const val REQ_PDF_FILES = 1108
         private const val REQ_PDF_DESTINATION = 1109
+        private const val REQ_MEDIA_FILE = 1110
+        private const val REQ_MEDIA_OUTPUT = 1111
         private const val MAX_PDF_BATCH = 50
         private const val MAX_FOLDER_DEPTH = 48
 
