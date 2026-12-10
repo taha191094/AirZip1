@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
 import android.os.Build
 import androidx.core.graphics.scale
+import androidx.core.graphics.createBitmap
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -101,7 +102,7 @@ object ImageOptimizer {
 
             checkCancelled()
             if (options.format == ImageOutputFormat.JPEG && bitmap.hasAlpha()) {
-                val flattened = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+                val flattened = createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
                 Canvas(flattened).apply {
                     drawColor(Color.WHITE)
                     drawBitmap(bitmap, 0f, 0f, null)
