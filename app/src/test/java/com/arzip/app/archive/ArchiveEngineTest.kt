@@ -162,6 +162,40 @@ class ArchiveEngineTest {
         }
     }
 
+    @Test
+    fun stagingUnknownSizeSourceStopsPromptlyWhenCancelledAndDeletesTemporaryFiles() {
+        val temp = Files.createTempDirectory("arzip-staging-cancel").toFile()
+        val source = ArchiveSource("unknown.bin", null) {
+            object : java.io.InputStream() {
+                override fun read(): Int {
+                    if (Thread.currentThread().isInterrupted) {
+                        throw java.io.InterruptedIOException("cancelled")
+                    }
+                    Thread.currentThread().interrupt()
+                    return 1
+                }
+            }
+        }
+
+        val error = try {
+            runCatching {
+                ArchiveEngine.createArchive(
+                    listOf(source),
+                    ByteArrayOutputStream(),
+                    ArchiveFormat.TAR,
+                    CompressionLevel.FAST,
+                    temp
+                )
+            }.exceptionOrNull()
+        } finally {
+            Thread.interrupted()
+        }
+
+        assertTrue(error is java.io.InterruptedIOException)
+        assertTrue(temp.listFiles().isNullOrEmpty())
+        temp.deleteRecursively()
+    }
+
     private class MemorySink : ArchiveSink {
         val files = linkedMapOf<String, ByteArray>()
         override fun createDirectory(relativePath: String) = Unit

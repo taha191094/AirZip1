@@ -1,4 +1,4 @@
-name: ArZip Studio 4.1
+name: ArZip Studio 4.3
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - main
       - "rewrite/**"
       - "feature/**"
+      - "release/**"
   pull_request:
     branches:
       - main
@@ -13,6 +14,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: arzip-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify-and-build:
@@ -48,7 +53,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ArZip-Studio-4.1.0-debug
+          name: ArZip-Studio-4.3.0-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30

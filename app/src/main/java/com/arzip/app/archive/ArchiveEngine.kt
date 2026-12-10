@@ -624,17 +624,26 @@ internal object ArchiveEngine {
 
     private fun prepareKnownSizes(sources: List<ArchiveSource>, tempDirectory: File): PreparedSources {
         val tempFiles = mutableListOf<File>()
+        var totalTemporaryBytes = 0L
         try {
             val prepared = sources.map { source ->
+                checkInterrupted()
                 if (source.isDirectory || source.size != null && source.size >= 0L) {
                     source
                 } else {
+                    val remainingBudget = MAX_TEMP_ARCHIVE_BYTES - totalTemporaryBytes
+                    if (remainingBudget <= 0L) {
+                        throw IOException("حجم مجموع فایل‌های نیازمند آماده‌سازی موقت از سقف ۲ گیگابایت بیشتر است.")
+                    }
                     val temp = File.createTempFile("arzip-source-", ".bin", tempDirectory)
                     tempFiles += temp
-                    FileOutputStream(temp).use { output ->
-                        source.openStream().use { input -> input.copyTo(output, BUFFER_SIZE) }
+                    val copiedBytes = FileOutputStream(temp).use { output ->
+                        source.openStream().use { input ->
+                            copyBoundedForTemporaryFile(input, output, remainingBudget)
+                        }
                     }
-                    source.copy(size = temp.length(), openStream = { FileInputStream(temp) })
+                    totalTemporaryBytes += copiedBytes
+                    source.copy(size = copiedBytes, openStream = { FileInputStream(temp) })
                 }
             }
             return PreparedSources(prepared, tempFiles)
@@ -642,6 +651,28 @@ internal object ArchiveEngine {
             tempFiles.forEach { it.delete() }
             throw error
         }
+    }
+
+    private fun copyBoundedForTemporaryFile(
+        input: InputStream,
+        output: OutputStream,
+        maximumBytes: Long
+    ): Long {
+        val buffer = ByteArray(BUFFER_SIZE)
+        var copiedBytes = 0L
+        while (true) {
+            checkInterrupted()
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (count == 0) continue
+            if (count.toLong() > maximumBytes - copiedBytes) {
+                throw IOException("حجم مجموع فایل‌های نیازمند آماده‌سازی موقت از سقف ۲ گیگابایت بیشتر است.")
+            }
+            output.write(buffer, 0, count)
+            copiedBytes += count.toLong()
+        }
+        output.flush()
+        return copiedBytes
     }
 
     private fun uniqueEntryName(rawName: String, usedNames: MutableSet<String>): String {
