@@ -1066,10 +1066,17 @@ class MainActivity : Activity() {
 
     private fun optimizeImagesTo(images: List<Uri>, destination: Uri) {
         val targetText = imageTargetSizeInput.text.toString().trim()
-        val targetKilobytes = if (targetText.isBlank()) {
+        val normalizedTargetText = targetText.map { digit ->
+            when (digit) {
+                in '۰'..'۹' -> ('0'.code + digit.code - '۰'.code).toChar()
+                in '٠'..'٩' -> ('0'.code + digit.code - '٠'.code).toChar()
+                else -> digit
+            }
+        }.joinToString("")
+        val targetKilobytes = if (normalizedTargetText.isBlank()) {
             null
         } else {
-            targetText.toLongOrNull()?.takeIf { it in 5L..20_480L }
+            normalizedTargetText.toLongOrNull()?.takeIf { it in 5L..20_480L }
                 ?: return showStatus("حجم هدف باید عددی بین ۵ تا ۲۰٬۴۸۰ کیلوبایت باشد.", true)
         }
         val targetBytes = targetKilobytes?.times(1024L)
@@ -1139,7 +1146,7 @@ class MainActivity : Activity() {
             }
             val targetReport = targetBytes?.let {
                 if (targetMisses == 0) {
-                    "؛ سقف حجم " + humanSize(it) + " برای همه تصاویر رعایت شد"
+                    "؛ سقف حجم " + humanSize(it) + " برای تصاویر پردازش‌شده رعایت شد"
                 } else {
                     "؛ سقف حجم " + humanSize(it) + " برای $targetMisses تصویر حاصل نشد"
                 }
