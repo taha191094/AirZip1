@@ -1,23 +1,26 @@
 package com.arzip.app
 
-import android.view.ViewGroup
-import androidx.test.ext.junit.runners.AndroidJUnit4
+import android.widget.Button
 import androidx.test.core.app.ActivityScenario
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.arzip.app.R
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MainActivityLaunchTest {
-
     @Test
-    fun mainActivityOpensAndDisplaysItsRootView() {
+    fun mainScreenLaunchesAndShowsBothActions() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                assertFalse("MainActivity unexpectedly finished", activity.isFinishing)
-                val content = activity.findViewById<ViewGroup>(android.R.id.content)
-                assertEquals("Main screen was not attached to the activity", 1, content.childCount)
+                val compress = activity.findViewById<Button>(R.id.action_compress)
+                val extract = activity.findViewById<Button>(R.id.action_extract)
+                assertNotNull(compress)
+                assertNotNull(extract)
+                assertTrue(compress.isShown)
+                assertTrue(extract.isShown)
             }
         }
     }

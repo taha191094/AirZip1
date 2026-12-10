@@ -1,0 +1,4 @@
+<resources>
+    <item name="action_compress" type="id" />
+    <item name="action_extract" type="id" />
+</resources>
