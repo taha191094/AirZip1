@@ -1,0 +1,13 @@
+<resources>
+    <item name="action_compress" type="id" />
+    <item name="action_extract" type="id" />
+    <item name="action_add_files" type="id" />
+    <item name="action_add_folder" type="id" />
+    <item name="action_clear" type="id" />
+    <item name="action_cancel" type="id" />
+    <item name="format_spinner" type="id" />
+    <item name="level_spinner" type="id" />
+    <item name="progress_bar" type="id" />
+    <item name="status_text" type="id" />
+    <item name="source_summary" type="id" />
+</resources>

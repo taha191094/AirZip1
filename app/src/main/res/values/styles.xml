@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.ArZip" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#62E6B5</item>
+        <item name="android:windowBackground">#08111D</item>
+        <item name="android:statusBarColor">#08111D</item>
+        <item name="android:navigationBarColor">#08111D</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>
