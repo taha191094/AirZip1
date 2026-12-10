@@ -169,7 +169,7 @@ class MainActivity : Activity() {
         privacy.setPadding(dp(8), dp(4), dp(8), dp(8))
         content.addView(privacy, bottomMargin(dp(8)))
 
-        scroll.addView(content, ScrollView.LayoutParams(
+        scroll.addView(content, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
         page.addView(scroll, LinearLayout.LayoutParams(
