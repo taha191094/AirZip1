@@ -31,6 +31,21 @@ class MainActivityLaunchTest {
     }
 
     @Test
+    fun activityCanBeRecreatedWithoutLosingPrimaryActions() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.recreate()
+            scenario.onActivity { activity ->
+                val compress = activity.findViewById<Button>(R.id.action_compress)
+                val extract = activity.findViewById<Button>(R.id.action_extract)
+                assertNotNull(compress)
+                assertNotNull(extract)
+                assertTrue(compress.isShown)
+                assertTrue(extract.isShown)
+            }
+        }
+    }
+
+    @Test
     fun incomingSharedFileIsAddedToTheArchiveQueue() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val sharedUri = Uri.parse("content://example.org/shared/notes.txt")
