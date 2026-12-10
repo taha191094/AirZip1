@@ -9,6 +9,7 @@ import androidx.exifinterface.media.ExifInterface
 import android.os.Build
 import androidx.core.graphics.scale
 import androidx.core.graphics.createBitmap
+import java.io.ByteArrayOutputStream
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -31,11 +32,21 @@ enum class ImageOutputFormat(
 data class ImageOptions(
     val maxDimension: Int = 1920,
     val quality: Int = 80,
-    val format: ImageOutputFormat = ImageOutputFormat.WEBP
+    val format: ImageOutputFormat = ImageOutputFormat.WEBP,
+    /** Optional maximum encoded size for each output image. */
+    val targetSizeBytes: Long? = null
 ) {
     init {
         require(maxDimension in 320..4096) { "حداکثر ضلع تصویر باید بین ۳۲۰ تا ۴۰۹۶ باشد." }
         require(quality in 1..100) { "کیفیت باید بین ۱ تا ۱۰۰ باشد." }
+        require(targetSizeBytes == null || targetSizeBytes in MIN_TARGET_SIZE_BYTES..MAX_TARGET_SIZE_BYTES) {
+            "حجم هدف باید بین ۵ کیلوبایت تا ۲۰ مگابایت باشد."
+        }
+    }
+
+    companion object {
+        const val MIN_TARGET_SIZE_BYTES = 5L * 1024L
+        const val MAX_TARGET_SIZE_BYTES = 20L * 1024L * 1024L
     }
 }
 
@@ -44,7 +55,11 @@ data class ImageOptimizationResult(
     val inputHeight: Int,
     val outputWidth: Int,
     val outputHeight: Int,
-    val outputBytes: Long
+    val outputBytes: Long,
+    /** Null when no target size was requested. */
+    val targetSizeAchieved: Boolean? = null,
+    /** Null for lossless PNG or when no target size was requested. */
+    val qualityUsed: Int? = null
 )
 
 object ImageOptimizer {
@@ -110,19 +125,30 @@ object ImageOptimizer {
                 bitmap.recycle()
                 bitmap = flattened
             }
-            val counter = CountingOutputStream(output)
-            val format = when (options.format) {
-                ImageOutputFormat.JPEG -> Bitmap.CompressFormat.JPEG
-                ImageOutputFormat.PNG -> Bitmap.CompressFormat.PNG
-                ImageOutputFormat.WEBP -> if (Build.VERSION.SDK_INT >= 30) {
-                    Bitmap.CompressFormat.WEBP_LOSSY
-                } else {
-                    @Suppress("DEPRECATION")
-                    Bitmap.CompressFormat.WEBP
-                }
-            }
             checkCancelled()
-            if (!bitmap.compress(format, options.quality, counter)) {
+            val targetBytes = options.targetSizeBytes
+            if (targetBytes != null) {
+                val encoded = encodeForTarget(bitmap, options, targetBytes)
+                if (encoded.bitmap !== bitmap) {
+                    bitmap.recycle()
+                    bitmap = encoded.bitmap
+                }
+                output.write(encoded.bytes)
+                output.flush()
+                checkCancelled()
+                return ImageOptimizationResult(
+                    inputWidth = inputWidth,
+                    inputHeight = inputHeight,
+                    outputWidth = bitmap.width,
+                    outputHeight = bitmap.height,
+                    outputBytes = encoded.bytes.size.toLong(),
+                    targetSizeAchieved = encoded.achieved,
+                    qualityUsed = encoded.quality
+                )
+            }
+
+            val counter = CountingOutputStream(output)
+            if (!bitmap.compress(compressFormat(options.format), options.quality, counter)) {
                 throw IOException("کدگذار تصویر نتوانست فایل خروجی بسازد.")
             }
             counter.flush()
@@ -134,6 +160,138 @@ object ImageOptimizer {
             throw IOException("حافظهٔ کافی برای این تصویر وجود ندارد؛ اندازهٔ خروجی کوچک‌تری انتخاب کن.", error)
         } finally {
             bitmap?.recycle()
+        }
+    }
+
+    private data class TargetEncoding(
+        val bitmap: Bitmap,
+        val bytes: ByteArray,
+        val achieved: Boolean,
+        val quality: Int?
+    )
+
+    /**
+     * Finds the highest usable lossy quality under the requested byte budget.
+     * If quality alone is insufficient, dimensions are reduced gradually. PNG remains
+     * lossless and is reduced by dimensions only. The source bitmap remains caller-owned.
+     */
+    private fun encodeForTarget(
+        source: Bitmap,
+        options: ImageOptions,
+        targetBytes: Long
+    ): TargetEncoding {
+        var current = source
+        try {
+            repeat(8) {
+                checkCancelled()
+                val candidate = if (options.format == ImageOutputFormat.PNG) {
+                    encodeBounded(current, options.format, 100, targetBytes)?.let {
+                        TargetEncoding(current, it, true, null)
+                    }
+                } else {
+                    findBestLossyEncoding(current, options, targetBytes)
+                }
+                if (candidate != null) return candidate
+
+                val nextWidth = (current.width * 0.85f).roundToInt().coerceAtLeast(160)
+                val nextHeight = (current.height * 0.85f).roundToInt().coerceAtLeast(160)
+                if (nextWidth >= current.width && nextHeight >= current.height) return@repeat
+                val scaled = current.scale(nextWidth, nextHeight, filter = true)
+                if (current !== source) current.recycle()
+                current = scaled
+            }
+
+            checkCancelled()
+            val fallbackQuality = if (options.format == ImageOutputFormat.PNG) 100 else options.quality.coerceAtMost(10)
+            val fallbackBytes = encodeUnbounded(current, options.format, fallbackQuality)
+            return TargetEncoding(
+                bitmap = current,
+                bytes = fallbackBytes,
+                achieved = fallbackBytes.size.toLong() <= targetBytes,
+                quality = if (options.format == ImageOutputFormat.PNG) null else fallbackQuality
+            )
+        } catch (error: Exception) {
+            if (current !== source && !current.isRecycled) current.recycle()
+            throw error
+        }
+    }
+
+    private fun findBestLossyEncoding(
+        bitmap: Bitmap,
+        options: ImageOptions,
+        targetBytes: Long
+    ): TargetEncoding? {
+        var low = 1
+        var high = options.quality
+        var bestBytes: ByteArray? = null
+        var bestQuality = 1
+        while (low <= high) {
+            checkCancelled()
+            val quality = (low + high) / 2
+            val candidate = encodeBounded(bitmap, options.format, quality, targetBytes)
+            if (candidate != null) {
+                bestBytes = candidate
+                bestQuality = quality
+                low = quality + 1
+            } else {
+                high = quality - 1
+            }
+        }
+        return bestBytes?.let { TargetEncoding(bitmap, it, true, bestQuality) }
+    }
+
+    private fun encodeBounded(
+        bitmap: Bitmap,
+        format: ImageOutputFormat,
+        quality: Int,
+        byteLimit: Long
+    ): ByteArray? {
+        val buffer = ByteArrayOutputStream(minOf(byteLimit, 256L * 1024L).toInt())
+        var written = 0L
+        val bounded = object : OutputStream() {
+            override fun write(value: Int) {
+                if (written >= byteLimit) throw IOException("حجم هدف تکمیل شد.")
+                buffer.write(value)
+                written++
+            }
+
+            override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                if (length.toLong() > byteLimit - written) {
+                    throw IOException("حجم هدف تکمیل شد.")
+                }
+                buffer.write(bytes, offset, length)
+                written += length.toLong()
+            }
+
+            override fun flush() = buffer.flush()
+        }
+        return try {
+            if (bitmap.compress(compressFormat(format), quality, bounded)) buffer.toByteArray() else null
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun encodeUnbounded(
+        bitmap: Bitmap,
+        format: ImageOutputFormat,
+        quality: Int
+    ): ByteArray {
+        val buffer = ByteArrayOutputStream()
+        if (!bitmap.compress(compressFormat(format), quality, buffer)) {
+            throw IOException("کدگذار تصویر نتوانست فایل خروجی بسازد.")
+        }
+        return buffer.toByteArray()
+    }
+
+    private fun compressFormat(format: ImageOutputFormat): Bitmap.CompressFormat = when (format) {
+        ImageOutputFormat.JPEG -> Bitmap.CompressFormat.JPEG
+        ImageOutputFormat.PNG -> Bitmap.CompressFormat.PNG
+        ImageOutputFormat.WEBP -> if (Build.VERSION.SDK_INT >= 30) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
         }
     }
 
