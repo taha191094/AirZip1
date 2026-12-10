@@ -2,12 +2,16 @@ package com.arzip.app.image
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
-import android.media.ExifInterface
+import androidx.exifinterface.media.ExifInterface
 import android.os.Build
+import androidx.core.graphics.scale
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.io.OutputStream
 import kotlin.math.max
 import kotlin.math.min
@@ -54,6 +58,7 @@ object ImageOptimizer {
         output: OutputStream,
         options: ImageOptions
     ): ImageOptimizationResult {
+        checkCancelled()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         openInput().use { BitmapFactory.decodeStream(it, null, bounds) }
         val inputWidth = bounds.outWidth
@@ -62,6 +67,7 @@ object ImageOptimizer {
             throw IOException("این فایل تصویر ثابتِ قابل‌خواندن نیست.")
         }
 
+        checkCancelled()
         val orientation = try {
             openInput().use { stream ->
                 ExifInterface(stream).getAttributeInt(
@@ -84,14 +90,25 @@ object ImageOptimizer {
             val oriented = applyOrientation(bitmap, orientation)
             if (oriented !== bitmap) bitmap.recycle()
             bitmap = oriented
+            checkCancelled()
 
             val target = fitWithinBounds(bitmap.width, bitmap.height, options.maxDimension)
             if (target.first != bitmap.width || target.second != bitmap.height) {
-                val scaled = Bitmap.createScaledBitmap(bitmap, target.first, target.second, true)
+                val scaled = bitmap.scale(target.first, target.second, filter = true)
                 if (scaled !== bitmap) bitmap.recycle()
                 bitmap = scaled
             }
 
+            checkCancelled()
+            if (options.format == ImageOutputFormat.JPEG && bitmap.hasAlpha()) {
+                val flattened = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+                Canvas(flattened).apply {
+                    drawColor(Color.WHITE)
+                    drawBitmap(bitmap, 0f, 0f, null)
+                }
+                bitmap.recycle()
+                bitmap = flattened
+            }
             val counter = CountingOutputStream(output)
             val format = when (options.format) {
                 ImageOutputFormat.JPEG -> Bitmap.CompressFormat.JPEG
@@ -103,10 +120,12 @@ object ImageOptimizer {
                     Bitmap.CompressFormat.WEBP
                 }
             }
+            checkCancelled()
             if (!bitmap.compress(format, options.quality, counter)) {
                 throw IOException("کدگذار تصویر نتوانست فایل خروجی بسازد.")
             }
             counter.flush()
+            checkCancelled()
             return ImageOptimizationResult(
                 inputWidth, inputHeight, bitmap.width, bitmap.height, counter.bytesWritten
             )
@@ -137,6 +156,12 @@ object ImageOptimizer {
             sample *= 2
         }
         return sample
+    }
+
+    private fun checkCancelled() {
+        if (Thread.currentThread().isInterrupted) {
+            throw InterruptedIOException("عملیات توسط کاربر لغو شد.")
+        }
     }
 
     private fun applyOrientation(source: Bitmap, orientation: Int): Bitmap {

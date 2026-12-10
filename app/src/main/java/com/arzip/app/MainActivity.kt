@@ -1,6 +1,7 @@
 package com.arzip.app
 
 import android.app.Activity
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -49,6 +50,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
+@SuppressLint("SetTextI18n")
 class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -850,7 +852,7 @@ class MainActivity : Activity() {
             textSize = size
             setTextColor(color)
             typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
-            gravity = Gravity.RIGHT
+            gravity = Gravity.END
             textDirection = View.TEXT_DIRECTION_RTL
             includeFontPadding = true
         }
