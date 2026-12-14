@@ -173,15 +173,10 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
-        val archiveTab = button(View.generateViewId(), "فایل‌ها", ACCENT, BG) { selectWorkflow(0) }
-        val imageTab = button(View.generateViewId(), "تصاویر", SECONDARY, WHITE) { selectWorkflow(1) }
-        val pdfTab = button(View.generateViewId(), "PDF", SECONDARY, WHITE) { selectWorkflow(2) }
-        listOf(archiveTab, imageTab, pdfTab).forEachIndexed { index, tab ->
-            tabs.addView(tab, LinearParams(0, dp(46), 1f).apply {
-                if (index > 0) marginStart = dp(6)
-            })
-        }
-        fun selectWorkflow(index: Int) {
+        lateinit var archiveTab: Button
+        lateinit var imageTab: Button
+        lateinit var pdfTab: Button
+        val selectWorkflow: (Int) -> Unit = { index ->
             archivePage.visibility = if (index == 0) View.VISIBLE else View.GONE
             imagePage.visibility = if (index == 1) View.VISIBLE else View.GONE
             pdfPage.visibility = if (index == 2) View.VISIBLE else View.GONE
@@ -190,6 +185,14 @@ class MainActivity : Activity() {
                 tab.background = rounded(if (selected) ACCENT else SECONDARY, dp(13).toFloat())
                 tab.setTextColor(if (selected) BG else WHITE)
             }
+        }
+        archiveTab = button(View.generateViewId(), "فایل‌ها", ACCENT, BG) { selectWorkflow(0) }
+        imageTab = button(View.generateViewId(), "تصاویر", SECONDARY, WHITE) { selectWorkflow(1) }
+        pdfTab = button(View.generateViewId(), "PDF", SECONDARY, WHITE) { selectWorkflow(2) }
+        listOf(archiveTab, imageTab, pdfTab).forEachIndexed { index, tab ->
+            tabs.addView(tab, LinearParams(0, dp(46), 1f).apply {
+                if (index > 0) marginStart = dp(6)
+            })
         }
         body.addView(tabs, marginBottom(dp(12)))
         body.addView(archivePage, marginBottom(dp(8)))
@@ -234,7 +237,6 @@ class MainActivity : Activity() {
         val imageSettingsToggle = button(View.generateViewId(), "تنظیمات کیفیت و فرمت", SECONDARY, WHITE) {
             val expanded = imageSettings.visibility != View.VISIBLE
             imageSettings.visibility = if (expanded) View.VISIBLE else View.GONE
-            it.text = if (expanded) "بستن تنظیمات" else "تنظیمات کیفیت و فرمت"
         }
         imagePanel.addView(imageSettingsToggle, marginTop(dp(10)))
         imagePanel.addView(imageSettings, marginTop(dp(6)))
@@ -311,7 +313,6 @@ class MainActivity : Activity() {
         val archiveSettingsToggle = button(View.generateViewId(), "تنظیمات خروجی و کیفیت", SECONDARY, WHITE) {
             val expanded = settings.visibility != View.VISIBLE
             settings.visibility = if (expanded) View.VISIBLE else View.GONE
-            it.text = if (expanded) "بستن تنظیمات" else "تنظیمات خروجی و کیفیت"
         }
         archivePage.addView(archiveSettingsToggle, marginBottom(dp(8)))
         archivePage.addView(settings, marginBottom(dp(12)))
