@@ -106,7 +106,7 @@ class MainActivity : Activity() {
         window.configureBars()
         buildUi()
         refreshSources()
-        showStatus("آماده‌ایم؛ فایل یا پوشه اضافه کن.", false)
+        showStatus("آماده استفاده", false)
     }
 
     private fun buildUi() {
@@ -132,73 +132,117 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
 
+        fun workflowPage() = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val archivePage = workflowPage()
+        val imagePage = workflowPage().apply { visibility = View.GONE }
+        val pdfPage = workflowPage().apply { visibility = View.GONE }
+
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val mark = makeText("AR", 16f, BG, true).apply {
+        val mark = makeText("AZ", 14f, BG, true).apply {
             gravity = Gravity.CENTER
-            background = rounded(ACCENT, dp(17).toFloat())
+            background = rounded(ACCENT, dp(14).toFloat())
         }
-        header.addView(mark, LinearLayout.LayoutParams(dp(54), dp(54)))
+        header.addView(mark, LinearLayout.LayoutParams(dp(44), dp(44)))
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
+            setPadding(dp(10), 0, 0, 0)
         }
-        brand.addView(makeText("آرزیپ پرو", 25f, WHITE, true))
-        brand.addView(makeText("مدیریت حرفه‌ای فایل‌های فشرده", 12f, MUTED, false))
+        brand.addView(makeText("ArZip Studio", 21f, WHITE, true))
+        brand.addView(makeText("ساده، سریع و آفلاین", 12f, MUTED, false))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(header, marginBottom(dp(16)))
 
-        val hero = panel()
-        hero.addView(makeText("هر فایل، قالب مناسب خودش", 21f, WHITE, true))
-        hero.addView(makeText(
-            "چند فایل یا یک پوشه کامل را با حفظ ساختار فشرده کن؛ یا آرشیوها را امن استخراج کن.",
-            13f, MUTED, false
-        ), marginTop(dp(8)))
-        hero.addView(makeText(
-            "ZIP · 7Z · TAR · TAR.GZ · TAR.BZ2 · TAR.XZ · GZIP · BZIP2 · XZ",
-            11f, ACCENT, true
-        ), marginTop(dp(10)))
-        body.addView(hero, marginBottom(dp(12)))
-
-        // Dedicated image workflow: re-encodes pixels instead of merely archiving the source.
-        val imagePanel = panel()
-        imagePanel.addView(makeText("بهینه‌سازی هوشمند تصاویر", 18f, WHITE, true))
-        imagePanel.addView(makeText(
-            "کاهش حجم واقعی عکس با تغییر اندازه و بازفشرده‌سازی؛ خروجی در پوشه‌ای که خودت انتخاب می‌کنی ذخیره می‌شود.",
+        val intro = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        intro.addView(makeText("چه کاری می‌خوای انجام بدی؟", 19f, WHITE, true))
+        intro.addView(makeText(
+            "فایل‌ها را فشرده کن یا حجم عکس و PDF را بهینه کن.",
             12f, MUTED, false
-        ), marginTop(dp(7)))
-        imagePickButton = button(View.generateViewId(), "انتخاب چند تصویر", ACCENT, BG) { pickImageFiles() }
-        imagePanel.addView(imagePickButton, marginTop(dp(12)))
-        imageSummary = makeText("هنوز تصویری انتخاب نشده است.", 12f, MUTED, true)
-        imagePanel.addView(imageSummary, marginTop(dp(9)))
-        imagePanel.addView(makeText("کیفیت خروجی", 12f, MUTED, true), marginTop(dp(10)))
+        ), marginTop(dp(5)))
+        body.addView(intro, marginBottom(dp(14)))
+
+        val tabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val archiveTab = button(View.generateViewId(), "فایل‌ها", ACCENT, BG) { selectWorkflow(0) }
+        val imageTab = button(View.generateViewId(), "تصاویر", SECONDARY, WHITE) { selectWorkflow(1) }
+        val pdfTab = button(View.generateViewId(), "PDF", SECONDARY, WHITE) { selectWorkflow(2) }
+        listOf(archiveTab, imageTab, pdfTab).forEachIndexed { index, tab ->
+            tabs.addView(tab, LinearParams(0, dp(46), 1f).apply {
+                if (index > 0) marginStart = dp(6)
+            })
+        }
+        fun selectWorkflow(index: Int) {
+            archivePage.visibility = if (index == 0) View.VISIBLE else View.GONE
+            imagePage.visibility = if (index == 1) View.VISIBLE else View.GONE
+            pdfPage.visibility = if (index == 2) View.VISIBLE else View.GONE
+            listOf(archiveTab, imageTab, pdfTab).forEachIndexed { tabIndex, tab ->
+                val selected = tabIndex == index
+                tab.background = rounded(if (selected) ACCENT else SECONDARY, dp(13).toFloat())
+                tab.setTextColor(if (selected) BG else WHITE)
+            }
+        }
+        body.addView(tabs, marginBottom(dp(12)))
+        body.addView(archivePage, marginBottom(dp(8)))
+        body.addView(imagePage, marginBottom(dp(8)))
+        body.addView(pdfPage, marginBottom(dp(8)))
+        selectWorkflow(0)
+
+        val imagePanel = panel()
+        imagePanel.addView(makeText("بهینه‌سازی عکس‌ها", 19f, WHITE, true))
+        imagePanel.addView(makeText(
+            "حجم عکس‌ها را روی همین گوشی کم کن؛ نسخه اصلی دست‌نخورده می‌ماند.",
+            12f, MUTED, false
+        ), marginTop(dp(6)))
+        imagePickButton = button(View.generateViewId(), "انتخاب عکس‌ها", ACCENT, BG) { pickImageFiles() }
+        imagePanel.addView(imagePickButton, marginTop(dp(14)))
+        imageSummary = makeText("هنوز عکسی انتخاب نشده است.", 12f, MUTED, true)
+        imagePanel.addView(imageSummary, marginTop(dp(10)))
+
+        val imageSettings = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            visibility = View.GONE
+        }
+        imageSettings.addView(makeText("کیفیت خروجی", 12f, MUTED, true), marginTop(dp(8)))
         imageQualitySpinner = Spinner(this).apply {
             adapter = adapter(listOf("۵۵٪ · حجم کمتر", "۷۰٪ · متعادل", "۸۰٪ · باکیفیت", "۹۰٪ · کیفیت بیشتر", "۹۵٪ · نزدیک به اصل"))
             setSelection(2)
         }
-        imagePanel.addView(imageQualitySpinner, marginTop(dp(3)))
-        imagePanel.addView(makeText("حداکثر ضلع تصویر", 12f, MUTED, true), marginTop(dp(8)))
+        imageSettings.addView(imageQualitySpinner, marginTop(dp(3)))
+        imageSettings.addView(makeText("حداکثر اندازه", 12f, MUTED, true), marginTop(dp(8)))
         imageSizeSpinner = Spinner(this).apply {
-            adapter = adapter(listOf("۱۲۸۰ پیکسل · مناسب وب", "۱۹۲۰ پیکسل · Full HD", "۲۵۶۰ پیکسل · کیفیت بالا", "۳۸۴۰ پیکسل · 4K"))
+            adapter = adapter(listOf("۱۲۸۰ پیکسل · وب", "۱۹۲۰ پیکسل · Full HD", "۲۵۶۰ پیکسل · بالا", "۳۸۴۰ پیکسل · 4K"))
             setSelection(1)
         }
-        imagePanel.addView(imageSizeSpinner, marginTop(dp(3)))
-        imagePanel.addView(makeText("فرمت خروجی", 12f, MUTED, true), marginTop(dp(8)))
+        imageSettings.addView(imageSizeSpinner, marginTop(dp(3)))
+        imageSettings.addView(makeText("فرمت خروجی", 12f, MUTED, true), marginTop(dp(8)))
         imageFormatSpinner = Spinner(this).apply {
-            adapter = adapter(listOf("WebP · حجم کمتر", "JPEG · سازگاری گسترده", "PNG · بدون افت کیفیت"))
+            adapter = adapter(listOf("WebP · حجم کمتر", "JPEG · سازگاری گسترده", "PNG · بدون افت"))
             setSelection(0)
         }
-        imagePanel.addView(imageFormatSpinner, marginTop(dp(3)))
-        imagePanel.addView(makeText(
-            "بازفشرده‌سازی، اطلاعات EXIF از جمله GPS را حذف می‌کند؛ جهت عکس حفظ می‌شود. PNG بدون افت است اما ممکن است کوچک‌تر نشود. GIF متحرک به فریم ثابت تبدیل می‌شود.",
-            11f, WARNING, false
-        ), marginTop(dp(8)))
-        imageOptimizeButton = button(View.generateViewId(), "بهینه‌سازی و ذخیره تصاویر", SECONDARY, WHITE) {
+        imageSettings.addView(imageFormatSpinner, marginTop(dp(3)))
+        val imageSettingsToggle = button(View.generateViewId(), "تنظیمات کیفیت و فرمت", SECONDARY, WHITE) {
+            val expanded = imageSettings.visibility != View.VISIBLE
+            imageSettings.visibility = if (expanded) View.VISIBLE else View.GONE
+            it.text = if (expanded) "بستن تنظیمات" else "تنظیمات کیفیت و فرمت"
+        }
+        imagePanel.addView(imageSettingsToggle, marginTop(dp(10)))
+        imagePanel.addView(imageSettings, marginTop(dp(6)))
+
+        imageOptimizeButton = button(View.generateViewId(), "بهینه‌سازی و ذخیره", ACCENT, BG) {
             optimizeSelectedImages()
         }.apply { isEnabled = false }
-        imagePanel.addView(imageOptimizeButton, marginTop(dp(12)))
+        imagePanel.addView(imageOptimizeButton, marginTop(dp(14)))
         imageQualitySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 imageQuality = listOf(55, 70, 80, 90, 95)[position]
@@ -219,30 +263,30 @@ class MainActivity : Activity() {
             }
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
-        body.addView(imagePanel, marginBottom(dp(12)))
+        imagePage.addView(imagePanel, marginBottom(dp(12)))
 
         val pdfPanel = panel()
-        pdfPanel.addView(makeText("بهینه‌سازی اسناد PDF", 18f, WHITE, true))
+        pdfPanel.addView(makeText("بهینه‌سازی PDF", 19f, WHITE, true))
         pdfPanel.addView(makeText(
-            "بازنویسی ساختار PDF، پاک‌سازی اطلاعات شناسایی سند و نگه‌داری متن و صفحه‌ها؛ فایل اصلی دست‌نخورده می‌ماند.",
+            "ساخت نسخه‌ای پاک‌سازی‌شده؛ متن و صفحه‌های سند حفظ می‌شوند.",
             12f, MUTED, false
-        ), marginTop(dp(7)))
-        pdfPickButton = button(View.generateViewId(), "انتخاب فایل‌های PDF", ACCENT, BG) { pickPdfFiles() }
-        pdfPanel.addView(pdfPickButton, marginTop(dp(12)))
+        ), marginTop(dp(6)))
+        pdfPickButton = button(View.generateViewId(), "انتخاب فایل PDF", ACCENT, BG) { pickPdfFiles() }
+        pdfPanel.addView(pdfPickButton, marginTop(dp(14)))
         pdfSummary = makeText("هنوز سندی انتخاب نشده است.", 12f, MUTED, true)
-        pdfPanel.addView(pdfSummary, marginTop(dp(9)))
+        pdfPanel.addView(pdfSummary, marginTop(dp(10)))
         pdfPanel.addView(makeText(
-            "این روش متن و صفحه‌ها را به تصویر تبدیل نمی‌کند. کاهش حجم تضمین‌شده نیست؛ PDFهای اسکن‌شده یا دارای تصاویر حجیم ممکن است به فشرده‌سازی تصویری جداگانه نیاز داشته باشند. بازنویسی، امضای دیجیتال قبلی را معتبر نگه نمی‌دارد.",
+            "کاهش حجم تضمین‌شده نیست و امضای دیجیتال قبلی پس از بازنویسی معتبر نمی‌ماند.",
             11f, WARNING, false
-        ), marginTop(dp(8)))
-        pdfOptimizeButton = button(View.generateViewId(), "پاک‌سازی و بهینه‌سازی PDF", SECONDARY, WHITE) {
+        ), marginTop(dp(9)))
+        pdfOptimizeButton = button(View.generateViewId(), "پاک‌سازی و ذخیره PDF", ACCENT, BG) {
             optimizeSelectedPdfs()
         }.apply { isEnabled = false }
-        pdfPanel.addView(pdfOptimizeButton, marginTop(dp(12)))
-        body.addView(pdfPanel, marginBottom(dp(12)))
+        pdfPanel.addView(pdfOptimizeButton, marginTop(dp(14)))
+        pdfPage.addView(pdfPanel, marginBottom(dp(12)))
 
-        val settings = panel()
-        settings.addView(makeText("تنظیمات فشرده‌سازی", 16f, WHITE, true))
+        val settings = panel().apply { visibility = View.GONE }
+        settings.addView(makeText("تنظیمات خروجی", 16f, WHITE, true))
         settings.addView(makeText("قالب خروجی", 12f, MUTED, true), marginTop(dp(10)))
         formatSpinner = Spinner(this).apply {
             id = R.id.format_spinner
@@ -264,7 +308,13 @@ class MainActivity : Activity() {
             "عکس، ویدئو، موسیقی و PDF معمولاً از قبل فشرده‌اند؛ کوچک‌شدن زیاد تضمین نمی‌شود.",
             11f, WARNING, false
         ), marginTop(dp(7)))
-        body.addView(settings, marginBottom(dp(12)))
+        val archiveSettingsToggle = button(View.generateViewId(), "تنظیمات خروجی و کیفیت", SECONDARY, WHITE) {
+            val expanded = settings.visibility != View.VISIBLE
+            settings.visibility = if (expanded) View.VISIBLE else View.GONE
+            it.text = if (expanded) "بستن تنظیمات" else "تنظیمات خروجی و کیفیت"
+        }
+        archivePage.addView(archiveSettingsToggle, marginBottom(dp(8)))
+        archivePage.addView(settings, marginBottom(dp(12)))
 
         formatSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -280,9 +330,9 @@ class MainActivity : Activity() {
         }
 
         val sourcePanel = panel()
-        sourcePanel.addView(makeText("فایل‌ها و پوشه‌های ورودی", 16f, WHITE, true))
+        sourcePanel.addView(makeText("انتخاب فایل‌ها", 18f, WHITE, true))
         sourcePanel.addView(makeText(
-            "می‌توانی چند نوبت فایل یا پوشه اضافه کنی؛ مسیرهای تو در تو حفظ می‌شوند.",
+            "یک یا چند فایل یا پوشه را انتخاب کن.",
             12f, MUTED, false
         ), marginTop(dp(6)))
         val pickRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -297,20 +347,20 @@ class MainActivity : Activity() {
         sourcePanel.addView(fileList, marginTop(dp(7)))
         clearButton = button(R.id.action_clear, "پاک‌کردن فهرست", SECONDARY, WHITE) { clearSources() }
         sourcePanel.addView(clearButton, marginTop(dp(10)))
-        body.addView(sourcePanel, marginBottom(dp(12)))
+        archivePage.addView(sourcePanel, marginBottom(dp(12)))
 
         val actions = panel()
-        actions.addView(makeText("شروع عملیات", 16f, WHITE, true))
-        createButton = button(R.id.action_compress, "ساخت آرشیو", ACCENT, BG) { createArchive() }
+        actions.addView(makeText("عملیات", 16f, WHITE, true))
+        createButton = button(R.id.action_compress, "فشرده‌سازی فایل‌ها", ACCENT, BG) { createArchive() }
         actions.addView(createButton, marginTop(dp(12)))
-        extractButton = button(R.id.action_extract, "استخراج فایل فشرده", SECONDARY, WHITE) { pickArchive() }
+        extractButton = button(R.id.action_extract, "استخراج فایل", SECONDARY, WHITE) { pickArchive() }
         actions.addView(extractButton, marginTop(dp(8)))
         cancelButton = button(R.id.action_cancel, "لغو عملیات", Color.rgb(82, 43, 52), WHITE) {
             activeTask?.cancel(true)
             showStatus("درخواست لغو ارسال شد؛ عملیات در نقطه امن متوقف می‌شود.", false)
         }.apply { visibility = View.GONE }
         actions.addView(cancelButton, marginTop(dp(8)))
-        body.addView(actions, marginBottom(dp(12)))
+        archivePage.addView(actions, marginBottom(dp(12)))
 
         val statusPanel = panel()
         statusPanel.addView(makeText("وضعیت و پیشرفت", 14f, WHITE, true))
@@ -329,7 +379,7 @@ class MainActivity : Activity() {
         body.addView(statusPanel, marginBottom(dp(12)))
 
         body.addView(makeText(
-            "پردازش روی همین دستگاه انجام می‌شود. دسترسی فقط به فایل‌ها و پوشه‌هایی داده می‌شود که خودت انتخاب می‌کنی.",
+            "آفلاین و خصوصی · فایل‌ها فقط روی دستگاه خودت پردازش می‌شوند.",
             11f, MUTED, false
         ).apply { gravity = Gravity.CENTER }, marginBottom(dp(8)))
 
