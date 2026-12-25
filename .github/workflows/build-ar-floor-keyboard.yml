@@ -85,11 +85,14 @@ jobs:
 
       - name: Verify APK signature and package metadata
         run: |
+          export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
           APK=/tmp/arfloor-source/AR_Floor_Keyboard/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
           apksigner verify --verbose --print-certs "$APK"
           aapt dump badging "$APK" | tee /tmp/apk-badging.txt
           grep -q "package: name='com.arfloor.keyboard.pro'" /tmp/apk-badging.txt
           zipalign -c -v 4 "$APK"
+          unzip -t "$APK" >/dev/null
 
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
