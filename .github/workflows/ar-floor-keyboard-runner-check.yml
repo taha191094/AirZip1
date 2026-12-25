@@ -6,15 +6,117 @@ on:
       - ar-floor-keyboard-build
     paths:
       - "ar-floor-keyboard/RUNNER_CHECK.txt"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  runner-check:
+  build-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - name: Confirm runner
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android platform and build tools
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Decode source
         run: |
-          echo "GitHub Actions runner is available"
-          uname -a
+          set -euo pipefail
+          cat ar-floor-keyboard/source.tar.xz.b64.part* | base64 --decode > /tmp/arfloor-source.tar.xz
+          xz -t /tmp/arfloor-source.tar.xz
+          mkdir -p /tmp/arfloor-source
+          tar -xJf /tmp/arfloor-source.tar.xz -C /tmp/arfloor-source
+          test -f /tmp/arfloor-source/AR_Floor_Keyboard/app/src/main/AndroidManifest.xml
+
+      - name: Patch app and AR lifecycle
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("/tmp/arfloor-source/AR_Floor_Keyboard")
+          gradle = root / "app/build.gradle"
+          g = gradle.read_text()
+          g = g.replace("applicationId 'com.arfloor.keyboard'", "applicationId 'com.arfloor.keyboard.pro'")
+          g = g.replace("applicationIdSuffix '.debug'", "").replace("versionNameSuffix '-debug'", "")
+          g = g.replace("versionCode 1", "versionCode 3").replace("versionCode 2", "versionCode 3")
+          g = g.replace("versionName '1.0.0'", "versionName '3.0.0'").replace("versionName '2.0.0'", "versionName '3.0.0'")
+          g = g.replace("targetSdk 36", "targetSdk 35")
+          gradle.write_text(g)
+          manifest = root / "app/src/main/AndroidManifest.xml"
+          manifest.write_text(manifest.read_text().replace('android:label="AR Floor Keyboard"', 'android:label="FloorKey AR Pro"'))
+
+          renderer = root / "app/src/main/java/com/arfloor/keyboard/ArKeyboardRenderer.java"
+          s = renderer.read_text()
+          s = s.replace("import com.google.ar.core.TrackingState;", "import com.google.ar.core.TrackingState;\nimport com.google.ar.core.Trackable;")
+          s = s.replace("    private Anchor keyboardAnchor;", "    private Anchor keyboardAnchor;\n    private Trackable keyboardTrackable;")
+          s = s.replace("keyboardAnchor.getTrackable()", "keyboardTrackable")
+          s = s.replace("            keyboardAnchor = placementCandidate.createAnchor();", "            keyboardTrackable = placementCandidate.getTrackable();\n            keyboardAnchor = placementCandidate.createAnchor();")
+          s = s.replace("                keyboardAnchor = null;", "                keyboardAnchor = null;\n                keyboardTrackable = null;")
+          if "private Trackable keyboardTrackable;" not in s:
+              raise SystemExit("ARCore trackable patch failed")
+          if "import android.graphics.Typeface;" not in s:
+              s = s.replace("import android.graphics.Shader;", "import android.graphics.Shader;\nimport android.graphics.Typeface;")
+          renderer.write_text(s)
+
+          main = root / "app/src/main/java/com/arfloor/keyboard/MainActivity.java"
+          s = main.read_text()
+          s = s.replace("    private boolean sessionConfigured;", "    private boolean sessionConfigured;\n    private boolean sessionResumed;")
+          old = "                session.configure(config);\n                sessionConfigured = true;\n                renderer.setDepthEnabled(depthSupported);\n                renderer.setSession(session);\n            }\n\n            if (sessionConfigured) session.resume();\n            if (surfaceView != null) surfaceView.onResume();\n            renderer.setDisplayRotation(getWindowManager().getDefaultDisplay().getRotation());"
+          new = "                try { session.configure(config); } catch (Exception depthConfigError) {\n                    Config fallback = new Config(session);\n                    fallback.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);\n                    fallback.setLightEstimationMode(Config.LightEstimationMode.AMBIENT_INTENSITY);\n                    fallback.setInstantPlacementMode(Config.InstantPlacementMode.LOCAL_Y_UP);\n                    session.configure(fallback);\n                    depthSupported = false;\n                }\n                sessionConfigured = true;\n                renderer.setDepthEnabled(depthSupported);\n                renderer.setSession(session);\n            }\n\n            if (surfaceView != null) surfaceView.onResume();\n            if (sessionConfigured && !sessionResumed) { session.resume(); sessionResumed = true; }\n            renderer.setDisplayRotation(getWindowManager().getDefaultDisplay().getRotation());"
+          if old not in s:
+              raise SystemExit("MainActivity resume patch anchor not found")
+          s = s.replace(old, new)
+          s = s.replace("        if (session != null) session.pause();", "        if (session != null && sessionResumed) { try { session.pause(); } catch (Exception ignored) { } sessionResumed = false; }")
+          s = s.replace("            session.close();\n            session = null;", "            try { session.close(); } catch (Exception ignored) { }\n            session = null;\n            sessionResumed = false;")
+          s = s.replace("        } catch (UnavailableException e) {\n            updateStatus", "        } catch (UnavailableException e) {\n            releaseFailedSession();\n            updateStatus")
+          s = s.replace("        } catch (SecurityException e) {\n            updateStatus", "        } catch (SecurityException e) {\n            releaseFailedSession();\n            updateStatus")
+          s = s.replace("        } catch (Exception e) {\n            updateStatus", "        } catch (Exception e) {\n            releaseFailedSession();\n            updateStatus")
+          anchor = "    private String safeMessage(Exception exception) {"
+          helper = "    private void releaseFailedSession() {\n        try { if (session != null) session.close(); } catch (Exception ignored) { }\n        session = null; sessionConfigured = false; sessionResumed = false;\n    }\n\n"
+          if "private void releaseFailedSession()" not in s:
+              if anchor not in s: raise SystemExit("MainActivity helper anchor not found")
+              s = s.replace(anchor, helper + anchor)
+          main.write_text(s)
+          PY
+
+      - name: Build APK
+        run: gradle --no-daemon -p /tmp/arfloor-source/AR_Floor_Keyboard clean assembleDebug
+
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
+          APK=/tmp/arfloor-source/AR_Floor_Keyboard/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          apksigner verify --verbose "$APK"
+          aapt dump badging "$APK" | tee /tmp/apk-badging.txt
+          grep -q "package: name='com.arfloor.keyboard.pro'" /tmp/apk-badging.txt
+          grep -q "versionCode='3' versionName='3.0.0'" /tmp/apk-badging.txt
+          zipalign -c -v 4 "$APK"
+          unzip -t "$APK" >/dev/null
+          sha256sum "$APK"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: floor-key-ar-pro-v3
+          path: /tmp/arfloor-source/AR_Floor_Keyboard/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
