@@ -80,6 +80,18 @@ jobs:
           manifest.write_text(m)
           PY
 
+      - name: Archive patched source for crash inspection
+        run: |
+          tar -czf /tmp/ar-floor-keyboard-source.tar.gz -C /tmp/arfloor-source AR_Floor_Keyboard
+
+      - name: Upload patched source snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: ar-floor-keyboard-source-snapshot
+          path: /tmp/ar-floor-keyboard-source.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Build debug APK
         run: gradle --no-daemon -p /tmp/arfloor-source/AR_Floor_Keyboard clean assembleDebug
 
