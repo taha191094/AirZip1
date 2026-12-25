@@ -98,3 +98,5 @@ jobs:
           path: /tmp/arfloor-source/AR_Floor_Keyboard/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+# Rebuild after app identity and artifact verification changes.
