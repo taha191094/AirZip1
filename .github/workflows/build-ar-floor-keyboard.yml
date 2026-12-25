@@ -43,9 +43,10 @@ jobs:
           tar -xJf /tmp/arfloor-source.tar.xz -C /tmp/arfloor-source
           test -f /tmp/arfloor-source/AR_Floor_Keyboard/app/src/main/AndroidManifest.xml
 
-      - name: Patch missing Typeface import
+      - name: Ensure Typeface import exists
         run: |
-          sed -i '/import android.graphics.Shader;/a import android.graphics.Typeface;' /tmp/arfloor-source/AR_Floor_Keyboard/app/src/main/java/com/arfloor/keyboard/ArKeyboardRenderer.java
+          FILE=/tmp/arfloor-source/AR_Floor_Keyboard/app/src/main/java/com/arfloor/keyboard/ArKeyboardRenderer.java
+          grep -q '^import android.graphics.Typeface;' "$FILE" || sed -i '/import android.graphics.Shader;/a import android.graphics.Typeface;' "$FILE"
 
       - name: Build debug APK
         run: gradle --no-daemon -p /tmp/arfloor-source/AR_Floor_Keyboard clean assembleDebug
