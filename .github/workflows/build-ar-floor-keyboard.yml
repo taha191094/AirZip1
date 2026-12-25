@@ -80,6 +80,128 @@ jobs:
           manifest.write_text(m)
           PY
 
+      - name: Harden AR startup and OpenGL initialization
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("/tmp/arfloor-source/AR_Floor_Keyboard")
+          main = root / "app/src/main/java/com/arfloor/keyboard/MainActivity.java"
+          s = main.read_text()
+          s = s.replace("    private boolean sessionConfigured;", "    private boolean sessionConfigured;\n    private boolean sessionResumed;")
+          s = s.replace("""                session.configure(config);
+                sessionConfigured = true;
+                renderer.setDepthEnabled(depthSupported);
+                renderer.setSession(session);
+            }
+
+            if (sessionConfigured) session.resume();
+            if (surfaceView != null) surfaceView.onResume();
+            renderer.setDisplayRotation(getWindowManager().getDefaultDisplay().getRotation());""", """                try {
+                    session.configure(config);
+                } catch (Exception depthConfigError) {
+                    Config fallback = new Config(session);
+                    fallback.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
+                    fallback.setLightEstimationMode(Config.LightEstimationMode.AMBIENT_INTENSITY);
+                    fallback.setInstantPlacementMode(Config.InstantPlacementMode.LOCAL_Y_UP);
+                    session.configure(fallback);
+                    depthSupported = false;
+                }
+                sessionConfigured = true;
+                renderer.setDepthEnabled(depthSupported);
+                renderer.setSession(session);
+            }
+
+            if (surfaceView != null) surfaceView.onResume();
+            if (sessionConfigured && !sessionResumed) {
+                session.resume();
+                sessionResumed = true;
+            }
+            renderer.setDisplayRotation(getWindowManager().getDefaultDisplay().getRotation());""")
+          s = s.replace("""        } catch (UnavailableException e) {
+            updateStatus("ARCore روی این دستگاه آماده نیست: " + safeMessage(e));""", """        } catch (UnavailableException e) {
+            releaseFailedSession();
+            updateStatus("ARCore روی این دستگاه آماده نیست: " + safeMessage(e));""")
+          s = s.replace("""        } catch (SecurityException e) {
+            updateStatus("دسترسی دوربین داده نشده است.");
+        } catch (Exception e) {
+            updateStatus("خطا در راه‌اندازی دوربین: " + safeMessage(e));
+        }
+    }
+
+    private String safeMessage""", """        } catch (SecurityException e) {
+            releaseFailedSession();
+            updateStatus("دسترسی دوربین داده نشده است.");
+        } catch (Exception e) {
+            releaseFailedSession();
+            updateStatus("خطا در راه‌اندازی دوربین: " + safeMessage(e));
+        }
+    }
+
+    private void releaseFailedSession() {
+        try {
+            if (session != null) session.close();
+        } catch (Exception ignored) { }
+        session = null;
+        sessionConfigured = false;
+        sessionResumed = false;
+    }
+
+    private String safeMessage""")
+          s = s.replace("""        if (surfaceView != null) surfaceView.onPause();
+        if (session != null) session.pause();
+        super.onPause();""", """        if (surfaceView != null) surfaceView.onPause();
+        if (session != null && sessionResumed) {
+            try { session.pause(); } catch (Exception ignored) { }
+            sessionResumed = false;
+        }
+        super.onPause();""")
+          s = s.replace("""        if (session != null) {
+            session.close();
+            session = null;
+        }""", """        if (session != null) {
+            try { session.close(); } catch (Exception ignored) { }
+            session = null;
+            sessionResumed = false;
+        }""")
+          main.write_text(s)
+
+          renderer = root / "app/src/main/java/com/arfloor/keyboard/ArKeyboardRenderer.java"
+          r = renderer.read_text()
+          r = r.replace("    private String lastStatus = \"\";", "    private String lastStatus = \"\";\n    private volatile boolean rendererReady;")
+          r = r.replace("""    public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+        cameraTextureAttached = false;""", """    public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+        rendererReady = false;
+        try {
+        cameraTextureAttached = false;""")
+          r = r.replace("""        buildGpuGeometry();
+        setStatus("نشانهٔ وسط تصویر را روی زمین بگیر و گوشی را آرام حرکت بده.");
+    }
+
+    @Override
+    public void onSurfaceChanged""", """        buildGpuGeometry();
+        rendererReady = true;
+        setStatus("نشانهٔ وسط تصویر را روی زمین بگیر و گوشی را آرام حرکت بده.");
+        } catch (Throwable error) {
+            rendererReady = false;
+            setStatus("راه‌اندازی گرافیک ناموفق بود: " + error.getClass().getSimpleName());
+        }
+    }
+
+    @Override
+    public void onSurfaceChanged""")
+          r = r.replace("""    public void onDrawFrame(GL10 gl) {
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
+        Session currentSession""", """    public void onDrawFrame(GL10 gl) {
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
+        if (!rendererReady) return;
+        Session currentSession""")
+          renderer.write_text(r)
+
+          gradle = root / "app/build.gradle"
+          g = gradle.read_text().replace("targetSdk 36", "targetSdk 35").replace("versionCode 2", "versionCode 3").replace("versionName '2.0.0'", "versionName '3.0.0'")
+          gradle.write_text(g)
+          PY
+
       - name: Archive patched source for crash inspection
         run: |
           tar -czf /tmp/ar-floor-keyboard-source.tar.gz -C /tmp/arfloor-source AR_Floor_Keyboard
