@@ -1,0 +1,55 @@
+name: Build AR Floor Keyboard APK
+
+on:
+  push:
+    branches: [ar-floor-keyboard-build]
+    paths:
+      - "ar-floor-keyboard/**"
+      - ".github/workflows/build-ar-floor-keyboard.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source bundle
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Decode and verify source bundle
+        run: |
+          cat ar-floor-keyboard/source.tar.xz.b64.part* | base64 --decode > /tmp/arfloor-source.tar.xz
+          xz -t /tmp/arfloor-source.tar.xz
+          mkdir -p /tmp/arfloor-source
+          tar -xJf /tmp/arfloor-source.tar.xz -C /tmp/arfloor-source
+          test -f /tmp/arfloor-source/AR_Floor_Keyboard/app/src/main/AndroidManifest.xml
+
+      - name: Build debug APK
+        run: gradle --no-daemon -p /tmp/arfloor-source/AR_Floor_Keyboard clean assembleDebug
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ar-floor-keyboard-debug-apk
+          path: /tmp/arfloor-source/AR_Floor_Keyboard/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
