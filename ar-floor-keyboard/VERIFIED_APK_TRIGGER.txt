@@ -1,0 +1,1 @@
+Rebuild after adding Android build-tools to PATH for signing verification.
