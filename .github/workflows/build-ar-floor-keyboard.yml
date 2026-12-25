@@ -231,9 +231,9 @@ jobs:
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: ar-floor-keyboard-v2-apk
+          name: floor-key-ar-pro-v3-apk
           path: /tmp/arfloor-source/AR_Floor_Keyboard/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
 
-# Rebuild after app identity and artifact verification changes.
+# FloorKey AR Pro v3 rebuild pipeline. Triggered after repairing the workflow.
