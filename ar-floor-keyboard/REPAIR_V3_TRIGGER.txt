@@ -1,1 +1,1 @@
-Rebuild FloorKey AR Pro v3 after registering the workflow on the default branch.
+Rebuild FloorKey AR Pro v3 using the restored known-good workflow.
