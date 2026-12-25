@@ -1,0 +1,20 @@
+name: AR Floor Keyboard Runner Check
+
+on:
+  push:
+    branches:
+      - ar-floor-keyboard-build
+    paths:
+      - "ar-floor-keyboard/RUNNER_CHECK.txt"
+
+permissions:
+  contents: read
+
+jobs:
+  runner-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm runner
+        run: |
+          echo "GitHub Actions runner is available"
+          uname -a
